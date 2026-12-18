@@ -24,7 +24,7 @@ _PLACEHOLDERS = {
 }
 
 
-def verify(archive, originals=None):
+def verify(archive, originals=None, *, ai_only=False):
     if originals is not None:
         require(originals.is_dir(), f"原实验目录不存在 {originals}")
     with ZipFile(archive) as package:
@@ -44,7 +44,8 @@ def verify(archive, originals=None):
         require(package.testzip() is None, "ZIP CRC 校验失败")
         record = json.loads(package.read(metas[0]).decode("utf-8"))
         require(record["schema_version"] == "1.0", "版本与 1.0 规范不符")
-        delivery_fields.require_public(record)
+        if not ai_only:
+            delivery_fields.require_public(record)
         root_keys = {"schema_version", "record_id", "title", "provider", "operator", "objective",
                      "conditions", "design", "steps", "conclusion"}
         require(all(k in root_keys or k.startswith("x_") for k in record), "正文扩展字段应以 x_ 开头")
@@ -99,13 +100,22 @@ def verify(archive, originals=None):
                             == hashlib.sha256(package.read(path)).digest(),
                             f"附件与原件不同 {relative}")
                     matched += 1
-        return {"记录编号": record["record_id"], "步骤数": len(steps), "包内附件数": len(files)-1,
+        result = {"记录编号": record["record_id"], "步骤数": len(steps), "包内附件数": len(files)-1,
                 "附件引用数": count, "被引用文件数": len(references), "逐字节核对原件数": matched}
+        if ai_only:
+            result["初筛"] = "不足三步" if len(steps) < 3 else "待逐字段核证，未评分"
+            result["交付前清理"] = delivery_fields.findings(record)
+            result["计划缺项需实扣"] = not design["planned_steps"]
+        return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--originals", type=Path, help="原实验文件夹，核对同路径附件的 SHA-256")
+    parser.add_argument("--ai-only", action="store_true", help="只读初筛，单列交付前清理项，不作放行依据")
     args = parser.parse_args()
-    print(json.dumps(verify(args.archive, args.originals), ensure_ascii=False, indent=2))
+    result = verify(args.archive, args.originals, ai_only=args.ai_only)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.ai_only and result["步骤数"] < 3:
+        raise SystemExit(1)
