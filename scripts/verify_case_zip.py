@@ -5,6 +5,11 @@ import hashlib
 import json
 import re
 from pathlib import Path, PurePosixPath
+
+if __package__:
+    from . import delivery_fields
+else:
+    import delivery_fields
 from zipfile import ZipFile
 
 
@@ -39,6 +44,7 @@ def verify(archive, originals=None):
         require(package.testzip() is None, "ZIP CRC 校验失败")
         record = json.loads(package.read(metas[0]).decode("utf-8"))
         require(record["schema_version"] == "1.0", "版本与 1.0 规范不符")
+        delivery_fields.require_public(record)
         root_keys = {"schema_version", "record_id", "title", "provider", "operator", "objective",
                      "conditions", "design", "steps", "conclusion"}
         require(all(k in root_keys or k.startswith("x_") for k in record), "正文扩展字段应以 x_ 开头")

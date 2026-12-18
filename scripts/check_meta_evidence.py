@@ -8,6 +8,11 @@ import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 
+if __package__:
+    from . import delivery_fields
+else:
+    import delivery_fields
+
 RANGE = re.compile(r"^[A-Z]+[0-9]+:[A-Z]+[0-9]+$")
 
 
@@ -36,7 +41,7 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("用法：check_meta_evidence.py <包.zip|目录>")
     meta, names, read = load(sys.argv[1])
-    errors = []
+    errors = [delivery_fields.describe(hit) for hit in delivery_fields.findings(meta)]
     for step in meta.get("steps", []):
         no = step.get("step_no")
         ev = step.get("x_evidence")
