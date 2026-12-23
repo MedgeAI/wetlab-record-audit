@@ -7,9 +7,11 @@ import re
 from pathlib import Path, PurePosixPath
 
 if __package__:
-    from . import delivery_fields
+    from . import delivery_fields, audit_controls as controls
+    from .review_checks import review_prompts
 else:
-    import delivery_fields
+    import delivery_fields, audit_controls as controls
+    from review_checks import review_prompts
 from zipfile import ZipFile
 
 
@@ -24,7 +26,7 @@ _PLACEHOLDERS = {
 }
 
 
-def verify(archive, originals=None, *, ai_only=False):
+def verify(archive, originals=None, *, ai_only=False, review=None):
     if originals is not None:
         require(originals.is_dir(), f"原实验目录不存在 {originals}")
     with ZipFile(archive) as package:
@@ -102,6 +104,36 @@ def verify(archive, originals=None, *, ai_only=False):
                     matched += 1
         result = {"记录编号": record["record_id"], "步骤数": len(steps), "包内附件数": len(files)-1,
                 "附件引用数": count, "被引用文件数": len(references), "逐字节核对原件数": matched}
+        notes = {}
+        for path in ("files/source_note.txt", "files/source_note.md", "files/evidence_scope.txt", "files/evidence_scope.md", "files/delivery_notes.txt"):
+            member = str(base / path)
+            if member in files:
+                notes[path] = package.read(member).decode("utf-8-sig", errors="replace")
+        result["逐字段核查提示（不自动扣分）"] = review_prompts(record, notes)
+        plan = controls.plan_check(design["planned_steps"], len(steps))
+        result["计划覆盖"] = plan
+        result["准入及扣分待查"] = controls.prompts(record, notes)
+        prefix = "" if str(base) == "." else str(base) + "/"
+        claims = controls.inspect_claims(record, package, prefix)
+        result["附件断言"] = claims
+        require(not design["planned_steps"] or plan["coverageOK"], "计划未连续覆盖实际步骤，检查步号与范围")
+        require(not any(c["state"]=="mismatch" for c in claims),
+                "附件说明与文件不一致 "+str([c for c in claims if c["state"]=="mismatch"][:5]))
+        if review is not None:
+            audit = json.loads(review.read_text(encoding="utf-8-sig"))
+            require(audit.get("record_id") == record["record_id"], "底稿编号不符")
+            digest = hashlib.sha256()
+            with Path(archive).open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            require(audit.get("zip_sha256") == digest.hexdigest(), "底稿与 ZIP 摘要不符")
+            require(isinstance(audit.get("decisions"), dict) and audit["decisions"], "缺逐字段裁决")
+            if "source" in result["准入及扣分待查"]:
+                require(audit.get("evidence_review",{}).get("admission:source",{}).get("status")=="pass",
+                        "先核实实际执行团队和一手记录，再核收件范围")
+            if "step_evidence" in audit:
+                errors = controls.evidence_errors(audit,record)
+                require(not errors, "；".join(errors))
         if ai_only:
             result["初筛"] = "不足三步" if len(steps) < 3 else "待逐字段核证，未评分"
             result["交付前清理"] = delivery_fields.findings(record)
@@ -114,8 +146,12 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("--originals", type=Path, help="原实验文件夹，核对同路径附件的 SHA-256")
     parser.add_argument("--ai-only", action="store_true", help="只读初筛，单列交付前清理项，不作放行依据")
+    parser.add_argument("--review", type=Path, help="校验底稿编号、ZIP 摘要及逐字段裁决是否存在，不代替评分")
     args = parser.parse_args()
-    result = verify(args.archive, args.originals, ai_only=args.ai_only)
+    try:
+        result = verify(args.archive, args.originals, ai_only=args.ai_only, review=args.review)
+    except (ValueError, OSError) as exc:
+        parser.exit(1, f"核对失败：{exc}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if args.ai_only and result["步骤数"] < 3:
         raise SystemExit(1)
