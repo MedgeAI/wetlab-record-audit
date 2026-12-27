@@ -96,6 +96,14 @@ class DistributionTests(PackageFixture):
         self.assertEqual((supplier / "SKILL.md").read_bytes(), (base / HANDOFF / "SKILL.md").read_bytes())
         self.assertEqual((supplier / "scripts/extra.py").read_bytes(), b"do not distribute")
 
+    def test_public_notes_reject_receiving_rules_in_docs_or_scripts(self):
+        from tools.build_skills import check_public_text
+        check_public_text({"SKILL.md": "按原件核对实际过程和结果。".encode()})
+        for note in ("wetlab-record-audit", "references/boundaries.md", "一个包可有多项独立实验",
+                     "可拆成多份记录", "同包另一个问题"):
+            with self.subTest(note=note), self.assertRaises(ValueError):
+                check_public_text({"scripts/start.py": note.encode()})
+
     def test_reject_linked_output_and_sync_parent(self):
         root = self.home / "source"
         for f in (BUILD, *SHARED):

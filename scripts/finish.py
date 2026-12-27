@@ -165,6 +165,8 @@ def stamp(path):
 # The single-case Schema 1.0 contract is unchanged. Only the batch index gets the
 # supplementary count; a verified ZIP alone says nothing about experimental scope.
 COVERAGE_RULE = "handoff-coverage-1"
+# Accept previous review sheets. Always label the corresponding material consistently in new indexes.
+RELATED_ROLES = ("相关材料", "另项")
 
 
 def review_row(form, ledger, ledger_hash):
@@ -259,21 +261,21 @@ def coverage(records, report, drafts):
         fingerprints = {r["path"]: r["sha256"] for r in ledger["attachments"]}
         issues, locators, activities, outputs = [], set(), set(), set()
         if row["unit"] not in ("单独", "全组"):
-            issues.append("尚未确认独立范围或仅覆盖组内一部分")
+            issues.append("本次记录范围尚未核清或缺少同组材料")
         for item, ref, step in zip(row["steps"], template["steps"], form["steps"]):
             require(isinstance(item, dict) and item.keys() == ref.keys()
                     and item["name"] == ref["name"] and item["choices"] == ref["choices"]
-                    and item["role"] in ("实做", "重复", "说明", "另项", "待核")
+                    and item["role"] in ("实做", "重复", "说明", "待核", *RELATED_ROLES)
                     and isinstance(item["path"], str) and isinstance(item["location"], str),
                     "步骤、附件或活动类型与核对稿不符")
             if item["role"] == "待核":
                 issues.append("活动范围待核")
-            if item["role"] not in ("实做", "另项"):
+            if item["role"] not in ("实做", *RELATED_ROLES):
                 continue
             path, location = item["path"], item["location"]
-            if item["role"] == "另项":
+            if item["role"] in RELATED_ROLES:
                 require(path in ref["choices"] and path in fingerprints and concrete(location)
-                        and location.strip() != path, "另项材料也需标明本步附件和位置")
+                        and location.strip() != path, "相关材料也需标明本步附件和位置")
                 continue
             if not path or not concrete(location) or location.strip() == path:
                 issues.append("实际活动缺少原件定位")
@@ -285,7 +287,7 @@ def coverage(records, report, drafts):
             where = (fingerprints[path], token(location))
             event = (token(step["procedure"]), token(step["result"]))
             if where in locators or event[0] in activities or event[1] in outputs:
-                issues.append("多项共用同一定位或重复描述，核实独立产出")
+                issues.append("出处、过程或结果重复，请对照原件核实")
             locators.add(where)
             activities.add(event[0])
             outputs.add(event[1])
@@ -308,11 +310,11 @@ def coverage(records, report, drafts):
         result = dict(title=form["title"], sha256=row["sha256"], state=state, unit=row["unit"],
                       basis=row["basis"], issues=list(dict.fromkeys(issues)) if state == "review" else [])
         # Keep only original locators and roles, not a second transcription of the record.
-        result["positions"] = [dict(step=i, role=item["role"], path=item["path"], location=item["location"])
-                               for i, item in enumerate(row["steps"], 1) if item["role"] in ("实做", "另项")]
+        result["positions"] = [dict(step=i, role="相关材料" if item["role"] in RELATED_ROLES else item["role"],
+                                    path=item["path"], location=item["location"])
+                               for i, item in enumerate(row["steps"], 1) if item["role"] in ("实做", *RELATED_ROLES)]
         results.append(result)
-        # An identical set of source positions cannot earn two independent counts.
-        # Partial overlap (e.g. shared original book) is evaluated by the recipient.
+        # Recheck identical sets of references. A shared file alone is insufficient.
         if state == "complete":
             signatures.setdefault(frozenset(locators), []).append(result)
     for group in signatures.values():
@@ -447,7 +449,7 @@ def pack(source, work, out, *, exclude=None, review_file=None):
     return {"status": "packed", "ready": len(index["ready"]), "pending": len(drafts),
             "originals": len(paths), "excluded": len(skip), "file": str(out),
             **assessment["counts"], "reviewed": assessment["reviewed"],
-            "notice": "完整候选按本批核对统计。已整理数只表示文件结构完成。"}
+            "notice": "完整性按本批原件核对。已整理数只表示文件结构完成。"}
 
 
 def restore(folder, out):
@@ -495,7 +497,7 @@ def main():
     create.add_argument("source", type=Path, help="仅含本次可交接资料的目录，或单个文件")
     create.add_argument("work", type=Path, help="内含已整理或待补子目录")
     create.add_argument("--exclude", type=Path, help="逐文件排除理由 JSON，留在本地")
-    create.add_argument("--review", type=Path, help="本批完整性核对稿。无核对稿只交接，不计完整候选")
+    create.add_argument("--review", type=Path, help="本批完整性核对稿。无核对稿时不判定完整性")
     inspect = modes.add_parser("review", help="从同版记录生成完整性核对稿")
     inspect.add_argument("work", type=Path)
     recover = modes.add_parser("restore", help="核对解压后的交接目录并还原原件")

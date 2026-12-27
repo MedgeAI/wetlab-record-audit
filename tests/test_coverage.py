@@ -175,13 +175,15 @@ class CoverageTests(PackageFixture):
         self.ready()
         data = self.confirmed()
         step = data["records"][0]["steps"][-1]
-        step["role"] = "另项"
-        result = self.pack(data)
-        self.assertEqual(result["counts"]["complete"], 0)
-        self.assertEqual(result["records"][0]["positions"][-1]["role"], "另项")
-        step["path"] = "files/unknown.csv"
-        with self.assertRaises(ValueError):
-            self.pack(data)
+        for label in ("相关材料", "另项"):
+            with self.subTest(label=label):
+                step.update(role=label, path=step["choices"][0])
+                result = self.pack(data)
+                self.assertEqual(result["counts"]["complete"], 0)
+                self.assertEqual(result["records"][0]["positions"][-1]["role"], "相关材料")
+                step["path"] = "files/unknown.csv"
+                with self.assertRaises(ValueError):
+                    self.pack(data)
 
     def test_table_rows_alone_cannot_establish_independent_activities(self):
         self.package(record(3), self.work / "已整理" / "test")

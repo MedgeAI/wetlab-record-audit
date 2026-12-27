@@ -1,6 +1,7 @@
 """从固定清单生成两份独立技能。仅 --sync 会刷新供方目录的共享副本。"""
 import argparse
 import hashlib
+import re
 from pathlib import Path
 import stat
 import tempfile
@@ -96,6 +97,18 @@ def shared_files(sync):
     return files
 
 
+def check_public_text(files):
+    """Keep the public entry point focused on a complete and verifiable handoff."""
+    terms = re.compile(
+        r"wetlab-record-audit|boundaries\.(?:py|md)|同包另一个问题|属于其他问题|同包中回答其他问题|独立实验数|"
+        r"一包多交|一拆多|(?:单包|一包|一个包|每包).{0,18}(?:多项|多份|多条)|"
+        r"拆(?:分|成|出|为).{0,12}(?:多份|多条|多项|独立实验)|可新增份数",
+        re.IGNORECASE)
+    for name, data in files.items():
+        if terms.search(data.decode("utf-8")):
+            raise ValueError("供方材料含收件端内容，请核对 " + name)
+
+
 def write_skill(out, skill, files):
     archive = out / (skill + ".zip")
     with ZipFile(archive, "x") as package:
@@ -123,8 +136,9 @@ def main():
             if out.exists():
                 raise ValueError(f"请使用新的交付目录 {out}")
             audit = read_files(ROOT, ENTRY + INTERNAL)
-            supplier = read_files(SUPPLIER, ENTRY)
+        supplier = read_files(SUPPLIER, ENTRY)
         shared = shared_files(args.sync)
+        check_public_text({**supplier, **shared})
         if args.out is not None:
             out.mkdir(parents=True, mode=0o700)
             write_skill(out, AUDIT, {**audit, **shared})

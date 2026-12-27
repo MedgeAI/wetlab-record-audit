@@ -13,7 +13,7 @@
 
 给供方转发[微信消息与提示词](https://github.com/MedgeAI/wetlab-record-handoff/blob/main/handoff.txt)或[最新版供方 ZIP](https://github.com/MedgeAI/wetlab-record-handoff/releases/latest/download/wetlab-record-handoff.zip)。两仓库均公开，实验原件、工作稿和回执不得提交到仓库。
 
-供方仓库的[同步任务](https://github.com/MedgeAI/wetlab-record-handoff/actions/workflows/sync.yml)计划每小时第 17、47 分钟读取本仓库 main 分支的[供方目录](skills/wetlab-record-handoff)。只同步清单内的文件，不复制本仓库历史。内容未变时复用已有版本。临时需要发布时，可在供方仓库的 Actions 页面手动运行同步。清单或共享源不匹配时先检查构建与同步日志。
+供方仓库的[同步任务](https://github.com/MedgeAI/wetlab-record-handoff/actions/workflows/sync.yml)计划每小时第 17、47 分钟读取本仓库 main 分支的[供方目录](skills/wetlab-record-handoff)。只同步清单内的文件，不复制本仓库历史。供方仓库通过 Actions 设置 `PACKAGE_SOURCE` 指定同组织的来源仓库短名。值只含仓库名，无须另配访问令牌。发布前核对同一提交的回归结果，公开版本及同步提交按交付 ZIP 摘要标记。内容未变时复用已有版本。临时需要发布时，可在供方仓库的 Actions 页面手动运行同步。清单或共享源不匹配时先检查构建与同步日志。
 
 用 Python 3.9 或更高版本在仓库根目录运行。指定新的仓库外目录。
 

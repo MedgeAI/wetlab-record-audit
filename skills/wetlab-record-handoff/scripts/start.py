@@ -89,7 +89,7 @@ def inventory(names):
         portable(name)
     require(len({key(n) for n in names}) == len(names), "输入文件路径重复或大小写冲突")
     metas = [n for n in names if PurePosixPath(n).name == "meta.json"]
-    require(len(metas) <= 1, "多份 meta.json，请按单例分开")
+    require(len(metas) <= 1, "找到多个 meta.json，请将输入路径指向当前记录所在目录")
     prefix = metas[0][:-len("meta.json")] if metas else ""
     require(all(p.startswith(prefix) for p in names), "单例目录外还有文件，先确认收件范围")
     return {n[len(prefix):]: n for n in sorted(names)}

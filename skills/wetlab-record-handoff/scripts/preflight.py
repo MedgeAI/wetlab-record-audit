@@ -56,11 +56,11 @@ def screen(record, names, reader=None):
         hint("source_roles", "表、转写件和原页是否同源？核对结论所指的行、遮挡及手写改注。")
     if record:
         if re.search(r"同一(?:批|序列|次运行)|共用(?:原册|对照|外标|序列)|同批|同序列", body):
-            hint("shared_scope", "同组各项是否有独立产出？核整组范围、共用部分与本例结果。")
+            hint("shared_scope", "请核对同组资料是否齐全，共用部分和本次结果能否对应到原件。")
         if re.search(r"划去|涂改|字迹|手写|遮[盖挡]|识读|印刷.{0,8}差异", body):
             hint("original_marks", "检查原页改写、旁注和遮挡是否改变关键事实。")
         if re.search(r"汇总|统计|拟合|判读|读图|转写|归档|结果比较", record["steps"][-1]["name"]):
-            hint("outcome_only", "末项是否只有结果整理？按原件定位实际活动和各自产出，不单独计算复述。")
+            hint("outcome_only", "请核对末项的实际活动和结果出处，区分原始观察与后续整理。")
     if reader:
         for name in files:
             if PurePosixPath(name).suffix.lower() != ".docx":
@@ -81,7 +81,7 @@ def screen(record, names, reader=None):
     if docs:
         if len(set(_TIME.findall(joined))) >= 2 and (not record or any(
                 c["code"] == "outcome_only" for c in cues)):
-            hint("multiple_times", "不同时间对应的是多次独立采集、同一序列，还是同一事件的重复描述？")
+            hint("multiple_times", "请区分记录日期、采集时间和重复标注，核实它们与结果的对应关系。")
         bands = set(_BAND.findall(joined))
         if "吸光度" in joined and len(bands) == 1 and (not record or bands.isdisjoint(_BAND.findall(body))):
             hint("signal_scope", "原件有吸光度波长。核正文是否交代所比较的信号，勿从图注推断其他条件。")

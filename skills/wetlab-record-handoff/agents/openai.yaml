@@ -1,4 +1,4 @@
 interface:
-  display_name: "核对实验记录并打包交接"
-  short_description: "逐份核对实验过程、结果和原件出处，保留待补材料，生成一个交接包"
-  default_prompt: "请用 $wetlab-record-handoff 在本地整理我选定的资料，保留原件，逐份核实是否至少有一项独立完整的实验，标清过程和结果的出处，列出影响判断的具体缺件，自行校验打包后报告交接.zip 的路径、原件数及完整候选、待核、待补、关联的数量，不上传文件。"
+  display_name: "整理实验资料并生成交接包"
+  short_description: "对照原件核对问题、实际过程、结果和出处，说明资料缺口，生成交接包"
+  default_prompt: "请用 $wetlab-record-handoff 在本地整理并校验我选定的原始数据目录，保留原件，不上传资料，生成交接.zip 并告诉我保存位置。"
