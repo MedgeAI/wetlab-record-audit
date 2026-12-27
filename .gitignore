@@ -9,5 +9,9 @@ meta.draft.json
 handoff.json
 review.json
 result.json
+review-queue*.json
+最新状态.json
+退回结果.jsonl
+/回执/
 /工作/
 /复核/

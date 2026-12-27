@@ -1,26 +1,64 @@
 """Opt-in local QC of a single ZIP. Never repacks, uploads or signs off."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 from zipfile import BadZipFile
 
 if __package__:
-    from .record_format import parse, require
-    from .review_sheet import reconcile, template
+    from .record_format import parse, require, text, portable
+    from .review_sheet import blank, reconcile, template
     from .start import digest, encode
     from .verify_case_zip import verify
 else:
-    from record_format import parse, require
-    from review_sheet import reconcile, template
+    from record_format import parse, require, text, portable
+    from review_sheet import blank, reconcile, template
     from start import digest, encode
     from verify_case_zip import verify
 
 
-def inspect(archive, *, review=None, feedback=None):
+def bind_handoff(ledger, raw, context, sheet):
+    """Reuse the verifier's hashes, never open source paths or prefill review decisions."""
+    meta, members = context["meta"], context["members"]
+    require(ledger.get("record_id") == meta["record_id"], "交接编号不匹配")
+    require(type(ledger.get("steps")) is int and ledger["steps"] == len(meta["steps"]), "交接步数不匹配")
+    rows = ledger.get("attachments")
+    require(isinstance(rows, list) and len(rows) == len(members), "交接附件数量不符")
+    paths, sources = set(), set()
+    for item in rows:
+        require(isinstance(item, dict) and text(item.get("path")) and text(item.get("source")),
+                "交接路径无效")
+        path, source = item["path"], item["source"]
+        portable(source)
+        require(path not in paths and source not in sources, "交接清单路径重复")
+        require(path in members and item.get("sha256") == members[path], "交接附件路径或摘要不符")
+        paths.add(path)
+        sources.add(source)
+        sheet["attachment_review"][path]["handoff_source"] = source
+    excluded = ledger.get("excluded", {})
+    require(isinstance(excluded, dict) and not (sources & excluded.keys())
+            and all(text(v) for v in excluded.values()), "交接排除项异常")
+    gaps = ledger.get("known_gaps", [])
+    require(isinstance(gaps, list) and all(text(gap) for gap in gaps), "交接缺口格式无效")
+    for i, gap in enumerate(gaps, 1):
+        sheet["evidence_review"][f"handoff:{i}"] = blank(prompt={"quote": gap})
+    sheet["handoff_sha256"] = hashlib.sha256(raw).hexdigest()
+    return {"sha256": sheet["handoff_sha256"], "attachments": len(paths),
+            "excluded": len(excluded), "known_gaps": len(gaps)}
+
+
+def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None):
+    require(profile in (None, "bio"), "不支持的复核类型")
     context = {}
     before = archive.stat()
     with archive.open("rb") as stream:
         fingerprint = digest(stream)
+        if handoff is not None:
+            raw = handoff.read_bytes()
+            ledger = parse(raw)
+            require(isinstance(ledger, dict) and ledger.get("mode") == "schema"
+                    and ledger.get("status") == "schema_ready", "请使用已标准化的交接清单")
+            require(ledger.get("sha256") == fingerprint, "交接清单与 ZIP 摘要不符")
         stream.seek(0)
         checks = verify(stream, context=context)
     after = archive.stat()
@@ -35,6 +73,8 @@ def inspect(archive, *, review=None, feedback=None):
               "feedback_sha256": sheet["feedback_sha256"], "submitted": False,
               "checks": checks, "fields": len(sheet["decisions"]), "source_requests": requests,
               "notice": "本地复核，原件归属、完整性和独立性须据实判定。未放行、未提交。"}
+    if handoff is not None:
+        result["handoff"] = bind_handoff(ledger, raw, context, sheet)
     issues = []
     if checks["步骤数"] < 3:
         issues.append("列出的步骤不足三步，先核实际执行，不拆步凑数")
@@ -42,8 +82,12 @@ def inspect(archive, *, review=None, feedback=None):
         issues.append("缺少引用附件")
     if checks["未引用附件"]:
         issues.append("包内有未引用附件，先核范围")
+    reviewed = None
     if review is not None:
-        result.update(reconcile(parse(review.read_bytes()), sheet, meta, context["notes"]))
+        reviewed = parse(review.read_bytes())
+        result.update(reconcile(reviewed, sheet, meta, context["notes"]))
+        if "bio_review" in reviewed:
+            profile = "bio"
         issues.extend(result["issues"])
     else:
         result.update(status="needs_evidence_review" if requests else "needs_review", score=None)
@@ -51,12 +95,18 @@ def inspect(archive, *, review=None, feedback=None):
         result.update(status="hold", issues=issues)
         if review is None or checks["步骤数"] < 3 or checks["未引用附件"] or not checks["被引用文件数"]:
             result["score"] = None
+    if profile == "bio":
+        if __package__:
+            from . import bio_profile
+        else:
+            import bio_profile
+        bio_profile.apply(meta, sheet, result, reviewed)
     return result, sheet
 
 
-def run(archive, out, *, review=None, feedback=None):
+def run(archive, out, *, review=None, feedback=None, profile=None, handoff=None):
     require(not out.exists(), "请使用新的包外目录")
-    result, sheet = inspect(archive, review=review, feedback=feedback)
+    result, sheet = inspect(archive, review=review, feedback=feedback, profile=profile, handoff=handoff)
     out.mkdir(parents=True, mode=0o700)
     if review is None:
         (out / "review.json").write_bytes(encode(sheet))
@@ -70,9 +120,12 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="新建包外目录")
     parser.add_argument("--feedback", type=Path, help="本例已核实的意见原文，UTF-8，每个问题一行")
     parser.add_argument("--review", type=Path, help="据原件填写好的同版独立复核底稿")
+    parser.add_argument("--profile", choices=["bio"], help="可选 BIO 专项，先审独立事件，再核正文覆盖")
+    parser.add_argument("--handoff", type=Path, help="可选，同版包外交接清单 handoff.json")
     args = parser.parse_args()
     try:
-        result = run(args.archive, args.out, review=args.review, feedback=args.feedback)
+        result = run(args.archive, args.out, review=args.review, feedback=args.feedback,
+                     profile=args.profile, handoff=args.handoff)
     except (ValueError, TypeError, OSError, BadZipFile, RuntimeError, KeyError) as exc:
         print(json.dumps({"status": "check_error", "score": None, "detail": str(exc)}, ensure_ascii=False))
         return 2

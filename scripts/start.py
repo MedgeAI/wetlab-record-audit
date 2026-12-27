@@ -153,7 +153,7 @@ def build(archive, record, names, reader, selected):
                 "notice": "仅结构与附件回读完成，尚未严格质检或提交。"}
 
 
-def prepare(source, out, meta=None, exclude=None):
+def prepare(source, out, meta=None, exclude=None, *, gaps=None):
     require(not out.exists(), "请使用新的包外输出目录")
     require(not source.is_dir() or not out.resolve().is_relative_to(source.resolve()), "输出必须放在输入目录外")
     with inputs(source) as (paths, reader):
@@ -165,6 +165,16 @@ def prepare(source, out, meta=None, exclude=None):
             require(isinstance(existing, dict), "原正文应为对象")
         form = parse(meta.read_bytes()) if meta else existing
         info = {"mode": "schema", "strict_qc": "not_run", "submitted": False}
+        if gaps is not None:
+            # Notes are for the recipient, never copied into the submitted ZIP.
+            if source.is_dir():
+                require(not gaps.resolve().is_relative_to(source.resolve()), "请把交接说明放在输入目录外")
+            else:
+                require(not gaps.samefile(source), "原件不能兼作交接说明")
+            require(not any(gaps.samefile(other) for other in (meta, exclude) if other is not None),
+                    "请分开提供正文、排除清单和交接说明")
+            lines = gaps.read_text(encoding="utf-8-sig").splitlines()
+            info["known_gaps"] = list(dict.fromkeys(s.strip() for s in lines if s.strip()))
         if form is None and meta is None:
             info.update(status="needs_fields", sources=list(names),
                         notice="已建工作草稿。请读取本例原件填写正文和引用，未生成交接包。")
@@ -199,13 +209,14 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="新建的包外工作目录")
     parser.add_argument("--meta", type=Path, help="整理人依据原件填好的 1.0 正文")
     parser.add_argument("--exclude", type=Path, help="可选，包外 JSON 对象，逐项说明不随包文件的理由")
+    parser.add_argument("--gaps", type=Path, help="可选，包外已有缺口说明，UTF-8 每行一项")
     args = parser.parse_args()
     try:
-        result = prepare(args.source, args.out, args.meta, args.exclude)
+        result = prepare(args.source, args.out, args.meta, args.exclude, gaps=args.gaps)
     except (ValueError, TypeError, OSError, BadZipFile, RuntimeError) as exc:
         print(json.dumps({"status": "input_error", "detail": str(exc)}, ensure_ascii=False))
         return 2
-    print(json.dumps({k: v for k, v in result.items() if k not in ("sources", "attachments", "excluded")},
+    print(json.dumps({k: v for k, v in result.items() if k not in ("sources", "attachments", "excluded", "known_gaps")},
                      ensure_ascii=False))
     return 0 if result["status"] == "schema_ready" else 3
 

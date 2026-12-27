@@ -7,25 +7,33 @@ from io import BytesIO
 from pathlib import Path
 import re
 from threading import RLock
-from zipfile import ZipFile
 
-REV = "2026-12-27.1"
+REV = "2026-12-27.2"
 REF = re.compile(
     r"(?:步骤\s*|第\s*(?=\d+(?:\s*步|\s*[-–—~～至到]\s*第?\d+\s*步)))(\d{1,6})(?!\d)(?:\s*(?:步\s*)?[-–—~～至到]\s*(?:第|步骤)?\s*(\d{1,6})(?!\d))?\s*步?"
 )
 NUM = r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?"
+# Preserve grouped display strings for review instead of parsing a numeric prefix.
+_GROUPED = r"[-+]?\d{1,3}(?:[,， \u00a0\u2009\u202f]\d{3})+(?:\.\d+)?(?:[eE][+-]?\d+)?"
+_CELL_NUM = rf"(?:{_GROUPED}|{NUM})"
 CELL = re.compile(
     r"(?<![A-Za-z0-9_:：])(?:(?:'([^']+)'|([A-Za-z0-9_.]+))!)?\$?([a-zA-Z]{1,3})\$?([1-9]\d{0,6})\s*(?:的值|单元格)?\s*(更正为|修正为|改为|实际为|数值为|值为|为|=|是|：|:)\s*("
-    + NUM
+    + _CELL_NUM
     + r")(?![\d.])"
 )
 # Ranges need context. Never compare a range's first value to its last cell.
 _ADDR = r"\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6}"
 _SPAN = r"\s*[-–—~～至到]\s*"
 _VALUE = r"\s*(?:的值|单元格)?\s*(?:更正为|修正为|改为|实际为|数值为|值为|为|=|是|：|:)\s*"
+# A following cell reference is not the unit of the previous number.
+_UNIT = re.compile(rf"\s*(?:[（(]\s*)?(?!{_ADDR}{_VALUE})([A-Za-zµμ°%‰/·]+)")
+_CONTEXT = re.compile(
+    r"\s*(?:[（(]\s*)?(?:[千万亿年月日倍％±]|[-–~至到/]\d|"
+    r"(?:平方|立方)?(?:毫|厘|分|微|纳|公)?米|公斤|(?:毫|微)?[克升秒]|分钟|小时|元|摄氏度|℃)"
+)
 RANGE = re.compile(
     rf"(?<![A-Za-z0-9_])(?P<address>{_ADDR}(?P<cells>\s*[:：\-–—~～至到]\s*{_ADDR})?)"
-    rf"{_VALUE}{NUM}(?P<values>{_SPAN}{NUM})?(?![\d.])"
+    rf"{_VALUE}{_CELL_NUM}(?P<values>{_SPAN}{_CELL_NUM})?(?![\d.])"
 )
 RGB = re.compile(
     r"RGB\s*(?:各通道)?\s*(?:全图)?最大(?:值)?\s*(?:为|=|是|:|：)?\s*(\d{1,3})(?![\d.])",
@@ -180,9 +188,9 @@ def claims(record):
                     desc[: mat.start()],
                 ):
                     continue
-                unit = re.match(r"\s*([A-Za-zµμ°%‰/·]+)", desc[mat.end() :])
+                unit = _UNIT.match(desc, mat.end())
                 unit = unit[1] if unit else ""
-                if re.match(r"(?:[万亿年月日倍％]|[-–~至到/]\d)", desc[mat.end() :]):
+                if not re.fullmatch(NUM, number) or _CONTEXT.match(desc, mat.end()):
                     unit = "需核语境"
                 ref = (path, sheet, address, number, unit)
                 v = found.setdefault(

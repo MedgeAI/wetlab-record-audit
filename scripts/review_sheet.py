@@ -81,6 +81,7 @@ def strings(value):
 def reconcile(sheet, expected, meta, notes):
     """A field score alone must never cancel a scope, evidence or feedback hold."""
     require(isinstance(sheet, dict), "底稿须为对象")
+    require(sheet.get("handoff_sha256") == expected.get("handoff_sha256"), "交接清单变化或未提供")
     for name in ("record_id", "zip_sha256", "rule", "feedback_sha256"):
         require(sheet.get(name) == expected[name], "本版底稿不匹配 " + name)
     for group in ("decisions", "step_evidence", "attachment_review", "evidence_review"):
@@ -118,6 +119,8 @@ def reconcile(sheet, expected, meta, notes):
     if count < 3:
         holds.append("未确认三个有效步骤")
     for path, item in sheet["attachment_review"].items():
+        require(item.get("handoff_source") == expected["attachment_review"][path].get("handoff_source"),
+                "交接原路径与清单不符 " + path)
         require(item.get("zip_member_sha256") == expected["attachment_review"][path]["zip_member_sha256"],
                 "底稿附件摘要不符 " + path)
         if not (text(item.get("scope")) and text(item.get("source"))
@@ -127,8 +130,8 @@ def reconcile(sheet, expected, meta, notes):
     bases = Counter(str(item.get("basis", "")).strip() for item in evidence.values())
     for key, row in evidence.items():
         prompt = expected["evidence_review"][key]["prompt"]
+        require("prompt" in row and row["prompt"] == prompt, "退回原文或核查提示变化 " + key)
         if key.startswith("feedback:"):
-            require(row.get("prompt") == prompt, "退回原文或核查提示变化 " + key)
             if prompt["check_source"] and not text(row.get("source_basis")):
                 holds.append(key + " 须说明要求的原始凭证及其独立性")
         if verdict(key, row) == "pass" and bases[str(row.get("basis", "")).strip()] > 1:
@@ -137,7 +140,7 @@ def reconcile(sheet, expected, meta, notes):
     earned, deductions = Fraction(), []
     for key, value, points in fields(meta):
         row = sheet["decisions"][key]
-        require(row.get("excerpt", value) == value, "底稿摘录与原文不符 " + key)
+        require("excerpt" in row and row["excerpt"] == value, "底稿摘录与原文不符 " + key)
         state = verdict(key, row, scored=True)
         if state == "pass":
             if not value:

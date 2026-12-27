@@ -47,37 +47,69 @@ def same(left, right, key):
         raise NotLinked(key + " 不一致")
 
 
+def alias(row, key, alternate):
+    """Two spellings on a single row must describe the same value and type."""
+    if key in row and alternate in row:
+        same(row[key], row[alternate], key + "/" + alternate)
+    return row.get(key, row.get(alternate))
+
+
+def identity(row, receipt, *, overview=False):
+    """Check any repeated identifiers. A newer overview owns its own digest."""
+    for key in ("taskId", "projectId", "case", "c"):
+        if key in row:
+            same(row[key], receipt["case" if key == "c" else key], key)
+    version = alias(row, "versionId", "v")
+    if "versionId" in row or "v" in row:
+        if not overview:
+            same(version, receipt["versionId"], "事件版本")
+        elif type(version) is not int or version <= 0:
+            raise Unconfirmed("无法识别总览版本")
+    checksum = alias(row, "sha256", "zip_sha256")
+    if (not overview or version == receipt["versionId"]) and ("sha256" in row or "zip_sha256" in row):
+        same(checksum, receipt["sha256"], "被审 ZIP 摘要")
+    return version
+
+
 def review_events(data, receipt, reason):
     """A grouped snapshot may have a newer top-level v. Filter every nested row."""
     case, task, version = (receipt[k] for k in ("case", "taskId", "versionId"))
-    if "projectId" in data:
-        same(data["projectId"], receipt["projectId"], "projectId")
-    if "visibleVersionHistory" in data:
+    grouped = "visibleVersionHistory" in data
+    if grouped:
+        identity(data, receipt, overview=True)
         rows = [r for r in data["visibleVersionHistory"] if r.get("id") == task]
         if len(rows) != 1:
             raise Unconfirmed("历史快照中无法唯一定位任务")
         row = rows[0]
         same(require(row, "id", int), task, "任务")
         same(require(row, "c"), case, "历史编号")
-        if "projectId" in row:
-            same(row["projectId"], receipt["projectId"], "projectId")
-        observed = row.get("v")
-        reasons = [r for r in row["reasons"] if r.get("id") == reason]
-        for item in reasons:
-            same(require(item, "v", int), version, "退回意见所属版本")
-        events = [(e.get("kind"), e.get("result")) for e in row["events"] if e.get("v") == version]
+        observed = identity(row, receipt, overview=True)
+        records = row["events"]
     else:
+        row = data
+        if "match" in row and row["match"] is not True:
+            raise NotLinked("快照未确认同版一致")
         for key in ("case", "projectId", "taskId", "versionId", "sha256"):
-            same(require(data, key, type(receipt[key])), receipt[key], key)
-        observed = version
-        reasons = [r for r in data["reasons"] if r.get("id") == reason]
-        for item in reasons + data["qcRecords"]:
-            for key in ("versionId", "v"):
-                if key in item:
-                    same(item[key], version, "事件版本")
-        events = [(e.get("k"), e.get("r")) for e in data["qcRecords"]]
+            require(row, key, type(receipt[key]))
+        observed = identity(row, receipt)
+        records = row["qcRecords"]
+    reasons = [r for r in row["reasons"] if r.get("id") == reason]
     if len(reasons) != 1 or type(reasons[0]["id"]) is not int:
         raise Unconfirmed("未找到唯一对应的退回意见 ID")
+    alias(reasons[0], "id", "reasonId")
+    if identity(reasons[0], receipt) is None and grouped:
+        raise Unconfirmed("缺少退回意见所属版本")
+    events = []
+    for item in records:
+        if grouped and item.get("v") != version and item.get("versionId") != version:
+            continue
+        identity(item, receipt)
+        if "id" in item:
+            require(item, "id", int)
+        if "reasonId" in item and item["reasonId"] is not None:
+            if require(item, "reasonId", int) != reason:
+                continue
+        events.append((alias(item, "kind", "k"), alias(item, "result", "r")))
     if not any(k in ("ai_qc", "manual_qc") and v == "reject" for k, v in events):
         raise Unconfirmed("该版无可核对的退回事件")
     return {"observed_version": observed,

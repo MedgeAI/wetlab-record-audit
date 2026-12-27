@@ -1,4 +1,4 @@
 interface:
   display_name: "湿实验记录标准化与质检"
-  short_description: "默认将既有记录整理成交接包，按需独立核查原件和返修意见"
+  short_description: "默认标准化交接，按需独立严检、分流返修并核对新增人工验收"
   default_prompt: "请使用 $wetlab-record-audit 将这份原始记录整理为 Schema 1.0 单例 ZIP，列出缺口后停止。"
