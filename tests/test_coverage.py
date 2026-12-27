@@ -159,6 +159,18 @@ class CoverageTests(PackageFixture):
         with self.assertRaises(ValueError):
             self.pack(data)
 
+    def test_missing_note_is_shown_once_without_losing_extra_evidence(self):
+        self.draft()
+        data = self.review()
+        note = (self.work / "待补/B/待补.txt").read_text(encoding="utf-8")
+        for reason in (note, "缺来源页，无法核对样条。"):
+            data["drafts"][0].update(scope="缺件", basis=reason)
+            self.pack(data)
+            with ZipFile(self.home / f"交接{self.number}.zip") as z:
+                summary = z.read("待补清单.txt").decode("utf-8")
+                self.assertEqual(summary.count(note), 1)
+                self.assertIn(reason, summary)
+
     def test_changed_draft_or_note_cannot_reuse_review(self):
         self.draft()
         data = self.review()

@@ -405,7 +405,8 @@ def pack(source, work, out, *, exclude=None, review_file=None):
                 other = []
                 for note, row in zip(notes, assessment["drafts"]):
                     if row["state"] == "missing":
-                        missing.append(note + "\n" + row["basis"])
+                        basis = row["basis"].strip()
+                        missing.append(note if basis in note else note + "\n" + basis)
                     else:
                         other.append(note)
                 if other:
