@@ -91,7 +91,14 @@ def add_ready(folder, payload, bundle, index, locations, known, skip):
         require(save(bundle, index, target, f) == ledger.get("sha256"), "单例包与清单摘要不符")
     save(bundle, index, f"已整理/{code}/handoff.json", BytesIO(raw))
     index["ready"].append(code)
-    return ledger
+    return ledger, form, hashlib.sha256(raw).hexdigest()
+
+
+def draft_row(raw, note):
+    form = parse(raw)
+    require(isinstance(form, dict) and text(form.get("title")), "草稿需要可核对的标题")
+    return dict(title=form["title"], sha256=hashlib.sha256(raw).hexdigest(),
+                note_sha256=hashlib.sha256(note).hexdigest(), scope="待核", basis="")
 
 
 def add_draft(folder, payload, bundle, index, notes, known, originals):
@@ -100,6 +107,8 @@ def add_draft(folder, payload, bundle, index, notes, known, originals):
     raw = (folder / "meta.draft.json").read_bytes()
     form = parse(raw)
     require(isinstance(form, dict), "草稿应为 JSON 对象")
+    note_bytes = (folder / "待补.txt").read_bytes()
+    template = draft_row(raw, note_bytes)
     delivery_fields.require_public(form)
     if not text(form.get("record_id")) or not text(form.get("provider")):
         # Supplement the serialized copy only. Leave editable drafts and existing values intact.
@@ -119,11 +128,12 @@ def add_draft(folder, payload, bundle, index, notes, known, originals):
         desc = ref.get("description")
         require(text(desc) and desc.strip() not in PLACEHOLDERS and desc.strip() != ref["path"],
                 "请说明在原件何处核对 " + code)
-    note = (folder / "待补.txt").read_text(encoding="utf-8-sig").strip()
+    note = note_bytes.decode("utf-8-sig").strip()
     require(note and note not in PLACEHOLDERS, "缺少待补说明 " + code)
     notes.append(f"{form['title'].strip()} · {refs[0]['path']}\n{note}")
     save(bundle, index, f"待补/{code}/meta.draft.json", BytesIO(raw))
     index["pending"].append(code)
+    return template
 
 
 def require_sources(root, rows, missing):
@@ -152,7 +162,183 @@ def stamp(path):
     return info.st_size, info.st_mtime_ns, info.st_ino
 
 
-def pack(source, work, out, *, exclude=None):
+# The single-case Schema 1.0 contract is unchanged. Only the batch index gets the
+# supplementary count; a verified ZIP alone says nothing about experimental scope.
+COVERAGE_RULE = "handoff-coverage-1"
+
+
+def review_row(form, ledger, ledger_hash):
+    steps = []
+    for step in form["steps"]:
+        refs = step.get("attachments") or form["design"].get("attachments", [])
+        paths = sorted({r["path"] for r in refs})
+        steps.append(dict(name=step["name"], choices=paths, role="待核",
+                          path=paths[0] if len(paths) == 1 else "",
+                          location=refs[0]["description"] if len(refs) == 1 else ""))
+    return dict(title=form["title"], sha256=ledger["sha256"], handoff_sha256=ledger_hash,
+                scope="待核", unit="待核", conflict="待核", basis="", steps=steps)
+
+
+def review(work, out):
+    check_output(out, work)
+    start.regular(work)
+    require(work.is_dir(), "请选择工作目录")
+    rows = []
+    base = work / "已整理"
+    if base.exists() or base.is_symlink():
+        start.regular(base)
+        for folder in sorted(base.iterdir()):
+            start.regular(folder)
+            require(folder.is_dir(), "每份材料应有独立目录")
+            payload = set(start.files(folder))
+            require("handoff.json" in payload, "缺少同版清单")
+            raw = (folder / "handoff.json").read_bytes()
+            ledger = parse(raw)
+            name = ledger.get("file")
+            require(text(name) and name.lower().endswith(".zip") and "/" not in name
+                    and payload == {name, "handoff.json"}, "请保留单例 ZIP 和同版清单")
+            start.portable(name)
+            archive = folder / name
+            with archive.open("rb") as stream:
+                require(start.digest(stream) == ledger["sha256"], "正文或附件与清单版本不符")
+            with start.inputs(archive) as (paths, read):
+                with read(start.inventory(paths)["meta.json"]) as src:
+                    form = parse(src.read())
+            start.validate(form)
+            rows.append(review_row(form, ledger, hashlib.sha256(raw).hexdigest()))
+    drafts = []
+    base = work / "待补"
+    if base.exists() or base.is_symlink():
+        start.regular(base)
+        for folder in sorted(base.iterdir()):
+            start.regular(folder)
+            require(folder.is_dir() and {"meta.draft.json", "待补.txt"} <= set(start.files(folder)),
+                    "每份草稿需要独立目录、草稿及说明")
+            drafts.append(draft_row((folder / "meta.draft.json").read_bytes(),
+                                    (folder / "待补.txt").read_bytes()))
+    require(rows or drafts, "工作目录中没有可核查的单例包或草稿")
+    out.parent.mkdir(exist_ok=True, parents=True)
+    with out.open("xb") as f:
+        f.write(start.encode(dict(rule=COVERAGE_RULE, records=rows, drafts=drafts)))
+    return dict(status="review_template", records=len(rows), drafts=len(drafts), file=str(out))
+
+
+def token(value):
+    return re.sub(r"[\W_]+", "", start.key(value))
+
+
+def concrete(value):
+    return (text(value) and value.strip() not in PLACEHOLDERS
+            and token(value) not in ("", "待核", "待补", "未知", "见附件", "同上", "见原件", "待填写"))
+
+
+def coverage(records, report, drafts):
+    """Recompute every machine-checkable condition from the frozen package, not a submitted total."""
+    supplied = report is not None
+    if supplied:
+        require(isinstance(report, dict) and set(report) == {"rule", "records", "drafts"}
+                and isinstance(report["drafts"], list) and len(report["drafts"]) == len(drafts)
+                and report["rule"] == COVERAGE_RULE and isinstance(report["records"], list),
+                "请使用本版完整性核对稿")
+        rows = report["records"]
+        require(len(rows) == len(records), "已整理范围改变，请重新生成核对稿")
+        keyed = {row["sha256"]: row for row in rows}
+        require(len(keyed) == len(rows), "核对稿重复列入同一份记录")
+    results, signatures = [], {}
+    for form, ledger, ledger_hash in records:
+        template = review_row(form, ledger, ledger_hash)
+        row = keyed.get(template["sha256"]) if supplied else template
+        require(isinstance(row, dict) and row.keys() == template.keys()
+                and all(row[k] == template[k] for k in ("title", "sha256", "handoff_sha256")),
+                "核对稿与单例包或清单不匹配")
+        require(row["scope"] in ("完整", "缺件", "关联", "待核")
+                and row["unit"] in ("待核", "单独", "全组", "局部")
+                and row["conflict"] in ("无", "有", "待核") and isinstance(row["basis"], str)
+                and isinstance(row["steps"], list) and len(row["steps"]) == len(template["steps"]),
+                "核对稿的范围、冲突或步骤不正确")
+        fingerprints = {r["path"]: r["sha256"] for r in ledger["attachments"]}
+        issues, locators, activities, outputs = [], set(), set(), set()
+        if row["unit"] not in ("单独", "全组"):
+            issues.append("尚未确认独立范围或仅覆盖组内一部分")
+        for item, ref, step in zip(row["steps"], template["steps"], form["steps"]):
+            require(isinstance(item, dict) and item.keys() == ref.keys()
+                    and item["name"] == ref["name"] and item["choices"] == ref["choices"]
+                    and item["role"] in ("实做", "重复", "说明", "另项", "待核")
+                    and isinstance(item["path"], str) and isinstance(item["location"], str),
+                    "步骤、附件或活动类型与核对稿不符")
+            if item["role"] == "待核":
+                issues.append("活动范围待核")
+            if item["role"] not in ("实做", "另项"):
+                continue
+            path, location = item["path"], item["location"]
+            if item["role"] == "另项":
+                require(path in ref["choices"] and path in fingerprints and concrete(location)
+                        and location.strip() != path, "另项材料也需标明本步附件和位置")
+                continue
+            if not path or not concrete(location) or location.strip() == path:
+                issues.append("实际活动缺少原件定位")
+                continue
+            require(path in ref["choices"] and path in fingerprints, "核对稿指向非本步附件")
+            if not all(concrete(step[field]) for field in ("procedure", "result")):
+                issues.append("操作或产出不明确")
+                continue
+            where = (fingerprints[path], token(location))
+            event = (token(step["procedure"]), token(step["result"]))
+            if where in locators or event[0] in activities or event[1] in outputs:
+                issues.append("多项共用同一定位或重复描述，核实独立产出")
+            locators.add(where)
+            activities.add(event[0])
+            outputs.add(event[1])
+        if min(len(locators), len(activities), len(outputs)) < 3:
+            issues.append("未确认三项不同的实际活动及出处")
+        if not all(concrete(v) for v in (form["title"], form["objective"], form["conclusion"],
+                                          form["design"]["summary"])):
+            issues.append("关键正文缺少可核内容")
+        if not concrete(row["basis"]):
+            issues.append("缺范围依据")
+        if row["conflict"] != "无":
+            issues.append("关键事实仍待核实")
+        if row["scope"] in ("缺件", "关联"):
+            require(concrete(row["basis"]), "请说明关联依据或缺什么及其影响")
+            state = "missing" if row["scope"] == "缺件" else "related"
+        elif row["scope"] == "完整" and not issues:
+            state = "complete"
+        else:
+            state = "review"
+        result = dict(title=form["title"], sha256=row["sha256"], state=state, unit=row["unit"],
+                      basis=row["basis"], issues=list(dict.fromkeys(issues)) if state == "review" else [])
+        # Keep only original locators and roles, not a second transcription of the record.
+        result["positions"] = [dict(step=i, role=item["role"], path=item["path"], location=item["location"])
+                               for i, item in enumerate(row["steps"], 1) if item["role"] in ("实做", "另项")]
+        results.append(result)
+        # An identical set of source positions cannot earn two independent counts.
+        # Partial overlap (e.g. shared original book) is evaluated by the recipient.
+        if state == "complete":
+            signatures.setdefault(frozenset(locators), []).append(result)
+    for group in signatures.values():
+        if len(group) > 1:
+            for result in group:
+                result.update(state="review", issues=["多份记录使用同一组证据位置"])
+    draft_results = []
+    for template, row in zip(drafts, report["drafts"] if supplied else drafts):
+        require(isinstance(row, dict) and row.keys() == template.keys()
+                and all(row[k] == template[k] for k in ("title", "sha256", "note_sha256")),
+                "草稿或说明发生变化，请重新核对")
+        require(row["scope"] in ("待核", "关联", "缺件") and isinstance(row["basis"], str),
+                "草稿只能标为待核、关联或缺件")
+        require(row["scope"] == "待核" or concrete(row["basis"]), "请说明关联依据或缺什么及其影响")
+        state = {"待核": "review", "缺件": "missing", "关联": "related"}[row["scope"]]
+        draft_results.append(dict(title=row["title"], sha256=row["sha256"],
+                                  basis=row["basis"], state=state))
+    all_items = results + draft_results
+    counts = {state: sum(item["state"] == state for item in all_items)
+              for state in ("complete", "review", "missing", "related")}
+    reviewed = supplied and bool(all_items) and all(concrete(r["basis"]) for r in all_items)
+    return dict(rule=COVERAGE_RULE, reviewed=reviewed, counts=counts, records=results,
+                drafts=draft_results)
+
+
+def pack(source, work, out, *, exclude=None, review_file=None):
     """Source is the explicitly selected, authorized original set, not the workspace."""
     check_output(out, source, work)
     require(out.suffix.lower() == ".zip", "请使用 ZIP 输出文件")
@@ -178,6 +364,13 @@ def pack(source, work, out, *, exclude=None):
     originals = set(paths)
     index = {"version": 1, "ready": [], "pending": [], "files": {}, "originals": []}
     locations, notes, known, reused = {}, [], set(), {}
+    records, drafts, report = [], [], None
+    if review_file is not None:
+        start.regular(review_file)
+        require(not any(review_file.resolve().is_relative_to(r.resolve()) for r in (source, work)),
+                "核对稿请放在原件和工作目录外")
+        report = parse(review_file.read_bytes())
+        require(isinstance(report, dict), "核对稿须为 JSON 对象")
     snapshot = {p: stamp(root / p) for p in paths}
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
@@ -193,14 +386,30 @@ def pack(source, work, out, *, exclude=None):
                     require(folder.is_dir(), "每份材料应有独立目录 " + folder.name)
                     payload = set(start.files(folder))
                     if category == "已整理":
-                        ledger = add_ready(folder, payload, bundle, index, locations, known, skip)
+                        ledger, form, ledger_hash = add_ready(folder, payload, bundle, index, locations, known, skip)
+                        records.append((form, ledger, ledger_hash))
                         if ledger.get("reused"):
                             reused[ledger["sha256"]] = {a["sha256"] for a in ledger["attachments"]}
                     else:
-                        add_draft(folder, payload, bundle, index, notes, known, originals)
+                        drafts.append(add_draft(folder, payload, bundle, index, notes, known, originals))
             require(known, "没有可交接的标准包或有内容的工作稿")
-            if notes:
-                save(bundle, index, "待补清单.txt", BytesIO(("\n\n".join(notes) + "\n").encode()))
+            assessment = coverage(records, report, drafts)
+            index["coverage"] = assessment
+            missing = [r["title"] + "\n" + r["basis"] for r in assessment["records"]
+                       if r["state"] == "missing"]
+            if review_file is None:
+                missing.extend(notes)  # Legacy layout when no review was requested.
+            else:
+                other = []
+                for note, row in zip(notes, assessment["drafts"]):
+                    if row["state"] == "missing":
+                        missing.append(note + "\n" + row["basis"])
+                    else:
+                        other.append(note)
+                if other:
+                    save(bundle, index, "草稿说明.txt", BytesIO(("\n\n".join(other) + "\n").encode()))
+            if missing:
+                save(bundle, index, "待补清单.txt", BytesIO(("\n\n".join(missing) + "\n").encode()))
             unmatched = set(locations)
             # Whole original ZIPs that are also deliverables can use the existing v1 file pointer.
             for code in index["ready"]:
@@ -235,8 +444,10 @@ def pack(source, work, out, *, exclude=None):
                 "打包期间原件或文件清单发生变化，请重新核对")
         require(not out.exists() and not out.is_symlink(), "不能覆盖已有交接包")
         candidate.rename(out)
-    return {"status": "packed", "ready": len(index["ready"]), "pending": len(notes),
-            "originals": len(paths), "excluded": len(skip), "file": str(out)}
+    return {"status": "packed", "ready": len(index["ready"]), "pending": len(drafts),
+            "originals": len(paths), "excluded": len(skip), "file": str(out),
+            **assessment["counts"], "reviewed": assessment["reviewed"],
+            "notice": "完整候选按本批核对统计。已整理数只表示文件结构完成。"}
 
 
 def restore(folder, out):
@@ -284,14 +495,19 @@ def main():
     create.add_argument("source", type=Path, help="仅含本次可交接资料的目录，或单个文件")
     create.add_argument("work", type=Path, help="内含已整理或待补子目录")
     create.add_argument("--exclude", type=Path, help="逐文件排除理由 JSON，留在本地")
+    create.add_argument("--review", type=Path, help="本批完整性核对稿。无核对稿只交接，不计完整候选")
+    inspect = modes.add_parser("review", help="从同版记录生成完整性核对稿")
+    inspect.add_argument("work", type=Path)
     recover = modes.add_parser("restore", help="核对解压后的交接目录并还原原件")
     recover.add_argument("folder", type=Path)
-    for op in (create, recover):
+    for op in (create, recover, inspect):
         op.add_argument("--out", type=Path, required=True)
     args = cli.parse_args()
     try:
         if args.mode == "pack":
-            result = pack(args.source, args.work, args.out, exclude=args.exclude)
+            result = pack(args.source, args.work, args.out, exclude=args.exclude, review_file=args.review)
+        elif args.mode == "review":
+            result = review(args.work, args.out)
         else:
             result = restore(args.folder, args.out)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, BadZipFile, RuntimeError, EOFError, zlib.error) as exc:

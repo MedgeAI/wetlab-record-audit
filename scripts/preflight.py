@@ -22,6 +22,7 @@ def _document(stream):
         entries = [e for e in doc.infolist() if e.filename == "word/document.xml"]
         if len(entries) != 1 or entries[0].file_size > _XML_LIMIT:
             raise ValueError("document")
+        has_media = any(n.startswith("word/media/") and not n.endswith("/") for n in doc.namelist())
         with doc.open(entries[0]) as part:
             xml = part.read(_XML_LIMIT + 1)
     if len(xml) > _XML_LIMIT or b'\0' in xml or re.search(br"<!DOCTYPE|<!ENTITY", xml, re.I):
@@ -31,7 +32,7 @@ def _document(stream):
                      for p in root.iter(_WORD + "p"))
     if not text.strip():
         raise ValueError("text")
-    return text
+    return text, has_media
 
 
 def _body(record):
@@ -69,7 +70,10 @@ def screen(record, names, reader=None):
                 continue
             try:
                 with reader(names[name]) as stream:
-                    docs.append(_document(stream))
+                    content, media = _document(stream)
+                    docs.append(content)
+                    if media and sum(k in content for k in ("目的", "步骤", "结果", "记录图")) >= 2:
+                        hint("embedded_record", "文档包含分节及嵌入资源，请先核对图、表和同批来源，再判断是否缺件。")
             except (OSError, ValueError, KeyError, RuntimeError, BadZipFile, ElementTree.ParseError,
                     NotImplementedError, LookupError, EOFError, zlib.error):
                 skipped.append(name)

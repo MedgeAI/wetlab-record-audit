@@ -25,6 +25,7 @@ SHARED = (
 )
 INTERNAL = (
     "scripts/audit_controls.py",
+    "scripts/boundaries.py",
     "scripts/bio_profile.py",
     "scripts/check_feedback.py",
     "scripts/check_meta_evidence.py",
@@ -38,6 +39,7 @@ INTERNAL = (
     "scripts/strict_qc.py",
     "scripts/verify_case_zip.py",
     "references/bio-profile.md",
+    "references/boundaries.md",
     "references/field-decisions.md",
     "references/flow-cytometry.md",
     "references/gel-lanes.md",
