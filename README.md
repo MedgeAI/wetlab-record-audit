@@ -2,11 +2,11 @@
 
 同一套 Schema，两个可单独安装的技能。供方负责给出可核实的原件和记录范围，收件团队按完整交件独立核查。两端都不自动领取、投递或标记验收。
 
-没有正式编号、供方名称或登记表时，供方先整理，按临时编号交件。接收方在[收件时补录](references/intake.md#补录管理信息)，不向供方重复索取管理资料。
+供方只发一个 `交接.zip`。每份已整理记录沿用 Schema 1.0。现有兼容包经核验后原样复用。工具自动处理兼容字段，[收件团队统一补录](references/intake.md#补录管理信息)。
 
 | 使用方 | 技能 | 产物 |
 |---|---|---|
-| 供方 | [wetlab-record-handoff](https://github.com/MedgeAI/wetlab-record-handoff) | Schema 1.0 单例 ZIP 与包外 `handoff.json`。缺正文时先建工作稿 |
+| 供方 | [wetlab-record-handoff](https://github.com/MedgeAI/wetlab-record-handoff) | 一个交接包，含原格式单例 ZIP、原件索引及必要的待补稿 |
 | 收件团队 | [wetlab-record-audit](SKILL.md) | 同号及同源索引、各单待审底稿、同版复算和回执分流 |
 
 ## 分发

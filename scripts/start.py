@@ -10,6 +10,7 @@ import stat
 import tempfile
 import unicodedata
 import uuid
+import zlib
 from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_STORED
 
 if __package__:
@@ -158,6 +159,41 @@ def build(archive, record, names, reader, selected):
                 "notice": "仅结构与附件回读完成，尚未严格质检或提交。"}
 
 
+def reuse(source, archive, record, names, reader, selected):
+    """Keep compatible ZIP bytes, including original metadata formatting and ZIP comments."""
+    prefix = record["record_id"] + "/"
+    if any(dest != raw or names[raw] != prefix + raw for raw, dest in selected.items()):
+        return None
+    with ZipFile(source) as original:
+        members = original.namelist()
+        expected_files = {prefix + "meta.json", *(prefix + p for p in selected)}
+        directories = {prefix} | {prefix + str(PurePosixPath(p).parent) + "/" for p in selected}
+        if (len({key(n) for n in members}) != len(members)
+                or {n for n in members if not n.endswith("/")} != expected_files
+                or set(members) - expected_files - directories):
+            return None
+        raw_meta = original.read(prefix + "meta.json")
+        if raw_meta.startswith(b"\xef\xbb\xbf") or encode(parse(raw_meta)) != encode(record):
+            return None
+    rows = []
+    for raw in sorted(selected):
+        with reader(names[raw]) as f:
+            rows.append({"source": raw, "path": raw, "sha256": digest(f)})
+    with source.open("rb") as src, archive.open("xb") as dst:
+        expected = digest(src, dst)
+    with archive.open("rb") as check:
+        require(digest(check) == expected, "原包复制后摘要不符")
+    with ZipFile(archive) as check:
+        require(check.namelist() == members and check.read(prefix + "meta.json") == raw_meta,
+                "复用时原包内容发生变化")
+        for item in rows:
+            with check.open(prefix + item["path"]) as f:
+                require(digest(f) == item["sha256"], "复用时附件发生变化")
+    return {"status": "schema_ready", "record_id": record["record_id"], "file": archive.name,
+            "sha256": expected, "attachments": rows, "steps": len(record["steps"]),
+            "notice": "已核验并原样复用现有单例包。", "reused": True}
+
+
 def complete_defaults(form, existing, source):
     """Retain recorded identities. Only the two administrative fields may be deferred."""
     require(isinstance(form, dict), "正文应为对象")
@@ -178,7 +214,7 @@ def complete_defaults(form, existing, source):
             require(value == previous, "不能用覆盖稿更换 " + field)
 
 
-def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False):
+def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False, content_only=False):
     if preview:
         require(out is None, "预览不写入目录")
     else:
@@ -208,10 +244,16 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False):
             if preview:
                 return dict(info, status="needs_fields", sources=list(names), notice="仅预览，缺正文，未写文件。")
             work = draft()
-            work.update(record_id="TMP-" + uuid.uuid4().hex[:16].upper(), provider=PENDING_PROVIDER)
-            info.update(status="needs_fields", sources=list(names), record_id=work["record_id"],
-                        pending_admin=pending_admin(work),
-                        notice="已建草稿。根据原件填写正文和附件引用。已有正式编号或供方名就填入，未知时保留默认值。")
+            info.update(status="needs_fields", sources=list(names),
+                        notice="已建草稿。根据原件填写正文和附件引用。")
+            if content_only:
+                # CLI drafts are editable content, not the serialized Schema 1.0 record.
+                for field in ("record_id", "provider"):
+                    work.pop(field)
+            else:
+                # Keep the existing Python API for callers that resume an internal draft.
+                work.update(record_id="TMP-" + uuid.uuid4().hex[:16].upper(), provider=PENDING_PROVIDER)
+                info.update(record_id=work["record_id"], pending_admin=pending_admin(work))
             out.mkdir(parents=True, mode=0o700)
             (out / "meta.draft.json").write_bytes(encode(work))
         else:
@@ -222,7 +264,7 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False):
                 info["pending_admin"] = pending
             code = form["record_id"]
             portable(code)
-            require(re.fullmatch(r"[a-zA-Z0-9_-]+", code), "记录编号应可直接用作单例文件名")
+            require(re.fullmatch(r"[a-zA-Z0-9_-]+", code), "原包名称与原有规范不符，请保留原件和待补稿")
             exclusions = parse(exclude.read_bytes()) if exclude else {}
             selected = mapping(form, names, exclusions)
             info["preflight"] = screen(form, {p: names[p] for p in sorted(selected)}, reader)
@@ -232,9 +274,10 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False):
             out.mkdir(parents=True, mode=0o700)
             with tempfile.TemporaryDirectory(dir=out) as temp:
                 archive = Path(temp) / (code + ".zip")
-                info.update(build(archive, form, names, reader, selected), excluded=exclusions)
-                if pending:
-                    info["notice"] = "已打包。管理信息由接收方补录，无需供方另填登记表。"
+                reused = None
+                if existing is not None and meta is None and source.is_file() and source.suffix.lower() == ".zip":
+                    reused = reuse(source, archive, form, names, reader, selected)
+                info.update(reused or build(archive, form, names, reader, selected), excluded=exclusions)
                 ledger = Path(temp) / "handoff.json"
                 ledger.write_bytes(encode(info))
                 archive.rename(out / archive.name)
@@ -255,12 +298,16 @@ def main():
     parser.add_argument("--gaps", type=Path, help="可选，包外已有缺口说明，UTF-8 每行一项")
     args = parser.parse_args()
     try:
-        result = prepare(args.source, args.out, args.meta, args.exclude, gaps=args.gaps, preview=args.preview)
-    except (ValueError, TypeError, OSError, BadZipFile, RuntimeError) as exc:
-        print(json.dumps({"status": "input_error", "detail": str(exc)}, ensure_ascii=False))
+        result = prepare(args.source, args.out, args.meta, args.exclude, gaps=args.gaps,
+                         preview=args.preview, content_only=True)
+    except (ValueError, TypeError, OSError, BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
+        detail = str(exc)
+        if detail.startswith("不能用覆盖稿更换 "):
+            detail = "修改稿与已有记录的来源信息不一致，请沿用原件。"
+        print(json.dumps({"status": "input_error", "detail": detail}, ensure_ascii=False))
         return 2
-    print(json.dumps({k: v for k, v in result.items() if k not in ("sources", "attachments", "excluded", "known_gaps")},
-                     ensure_ascii=False))
+    visible = ("status", "steps", "notice", "preflight", "reused")
+    print(json.dumps({k: result[k] for k in visible if k in result}, ensure_ascii=False))
     return 0 if result["status"] in ("schema_ready", "preview") else 3
 
 

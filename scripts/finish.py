@@ -91,6 +91,7 @@ def add_ready(folder, payload, bundle, index, locations, known, skip):
         require(save(bundle, index, target, f) == ledger.get("sha256"), "单例包与清单摘要不符")
     save(bundle, index, f"已整理/{code}/handoff.json", BytesIO(raw))
     index["ready"].append(code)
+    return ledger
 
 
 def add_draft(folder, payload, bundle, index, notes, known, originals):
@@ -100,6 +101,10 @@ def add_draft(folder, payload, bundle, index, notes, known, originals):
     form = parse(raw)
     require(isinstance(form, dict), "草稿应为 JSON 对象")
     delivery_fields.require_public(form)
+    if not text(form.get("record_id")) or not text(form.get("provider")):
+        # Supplement the serialized copy only. Leave editable drafts and existing values intact.
+        start.complete_defaults(form, None, folder.parent)
+        raw = start.encode(form)
     code = form.get("record_id")
     check_id(code, known)
     facts = [form.get("objective"), form.get("conclusion"), form.get("design", {}).get("summary")]
@@ -116,7 +121,7 @@ def add_draft(folder, payload, bundle, index, notes, known, originals):
                 "请说明在原件何处核对 " + code)
     note = (folder / "待补.txt").read_text(encoding="utf-8-sig").strip()
     require(note and note not in PLACEHOLDERS, "缺少待补说明 " + code)
-    notes.append(f"{code}\n{note}")
+    notes.append(f"{form['title'].strip()} · {refs[0]['path']}\n{note}")
     save(bundle, index, f"待补/{code}/meta.draft.json", BytesIO(raw))
     index["pending"].append(code)
 
@@ -172,7 +177,7 @@ def pack(source, work, out, *, exclude=None):
     require(paths, "没有可交接的原件")
     originals = set(paths)
     index = {"version": 1, "ready": [], "pending": [], "files": {}, "originals": []}
-    locations, notes, known = {}, [], set()
+    locations, notes, known, reused = {}, [], set(), {}
     snapshot = {p: stamp(root / p) for p in paths}
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
@@ -188,24 +193,34 @@ def pack(source, work, out, *, exclude=None):
                     require(folder.is_dir(), "每份材料应有独立目录 " + folder.name)
                     payload = set(start.files(folder))
                     if category == "已整理":
-                        add_ready(folder, payload, bundle, index, locations, known, skip)
+                        ledger = add_ready(folder, payload, bundle, index, locations, known, skip)
+                        if ledger.get("reused"):
+                            reused[ledger["sha256"]] = {a["sha256"] for a in ledger["attachments"]}
                     else:
                         add_draft(folder, payload, bundle, index, notes, known, originals)
             require(known, "没有可交接的标准包或有内容的工作稿")
             if notes:
                 save(bundle, index, "待补清单.txt", BytesIO(("\n\n".join(notes) + "\n").encode()))
             unmatched = set(locations)
+            # Whole original ZIPs that are also deliverables can use the existing v1 file pointer.
+            for code in index["ready"]:
+                target = f"已整理/{code}/{code}.zip"
+                locations.setdefault(index["files"][target], {"file": target})
             for rel in paths:
                 path = root / rel
                 with path.open("rb") as stream:
                     sha = start.digest(stream)
                     unmatched.discard(sha)
+                    # Exact original ZIP match also verifies its already checked members.
+                    if rel.lower().endswith(".zip") and sha in reused:
+                        unmatched.difference_update(reused.pop(sha))
                     if sha not in locations:
                         stream.seek(0)
                         target = "原件/" + rel
                         require(save(bundle, index, target, stream) == sha, "复制时原件发生变化 " + rel)
                         locations[sha] = {"file": target}
                 index["originals"].append(dict(path=rel, size=snapshot[rel][0], sha256=sha, **locations[sha]))
+            require(not reused, "已复用的单例包与本批原始 ZIP 不一致，请核对原包版本")
             require_sources(root, index["originals"], unmatched)
             index["index_sha256"] = hashlib.sha256(start.encode(index)).hexdigest()
             manifest = start.encode(index)
@@ -280,7 +295,14 @@ def main():
         else:
             result = restore(args.folder, args.out)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
-        print(json.dumps({"status": "input_error", "detail": str(exc)}, ensure_ascii=False))
+        detail = str(exc)
+        if "编号重复" in detail:
+            detail = "同一份记录重复放入，请核对已整理和待补目录，保留对应版本。"
+        elif detail.startswith(("记录编号", "包内正文位置或编号", "缺少 record_id", "缺少 provider")):
+            detail = "单例包和清单不配套，请从原件重新生成并保持原名。"
+        else:
+            detail = re.sub(r"TMP-[A-Fa-f0-9]{16}", "", detail).strip()
+        print(json.dumps({"status": "input_error", "detail": detail}, ensure_ascii=False))
         return 2
     print(json.dumps(result, ensure_ascii=False))
     return 0
