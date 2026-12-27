@@ -7,21 +7,22 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 if __package__:
-    from .record_format import parse, require, text, portable
+    from .record_format import parse, pending_admin, require, text, portable
     from .review_sheet import blank, reconcile, template
     from .start import digest, encode
     from .verify_case_zip import verify
 else:
-    from record_format import parse, require, text, portable
+    from record_format import parse, pending_admin, require, text, portable
     from review_sheet import blank, reconcile, template
     from start import digest, encode
     from verify_case_zip import verify
 
 
-def bind_handoff(ledger, raw, context, sheet):
+def bind_handoff(ledger, raw, context, sheet=None):
     """Reuse the verifier's hashes, never open source paths or prefill review decisions."""
     meta, members = context["meta"], context["members"]
     require(ledger.get("record_id") == meta["record_id"], "交接编号不匹配")
+    require(ledger.get("pending_admin", []) == pending_admin(meta), "待补管理字段与正文不符")
     require(type(ledger.get("steps")) is int and ledger["steps"] == len(meta["steps"]), "交接步数不匹配")
     rows = ledger.get("attachments")
     require(isinstance(rows, list) and len(rows) == len(members), "交接附件数量不符")
@@ -35,16 +36,19 @@ def bind_handoff(ledger, raw, context, sheet):
         require(path in members and item.get("sha256") == members[path], "交接附件路径或摘要不符")
         paths.add(path)
         sources.add(source)
-        sheet["attachment_review"][path]["handoff_source"] = source
+        if sheet is not None:
+            sheet["attachment_review"][path]["handoff_source"] = source
     excluded = ledger.get("excluded", {})
     require(isinstance(excluded, dict) and not (sources & excluded.keys())
             and all(text(v) for v in excluded.values()), "交接排除项异常")
     gaps = ledger.get("known_gaps", [])
     require(isinstance(gaps, list) and all(text(gap) for gap in gaps), "交接缺口格式无效")
-    for i, gap in enumerate(gaps, 1):
-        sheet["evidence_review"][f"handoff:{i}"] = blank(prompt={"quote": gap})
-    sheet["handoff_sha256"] = hashlib.sha256(raw).hexdigest()
-    return {"sha256": sheet["handoff_sha256"], "attachments": len(paths),
+    fingerprint = hashlib.sha256(raw).hexdigest()
+    if sheet is not None:
+        for i, gap in enumerate(gaps, 1):
+            sheet["evidence_review"][f"handoff:{i}"] = blank(prompt={"quote": gap})
+        sheet["handoff_sha256"] = fingerprint
+    return {"sha256": fingerprint, "attachments": len(paths),
             "excluded": len(excluded), "known_gaps": len(gaps)}
 
 
@@ -119,6 +123,12 @@ def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, 
         else:
             import bio_profile
         bio_profile.apply(meta, sheet, result, reviewed)
+    pending = pending_admin(meta)
+    if pending:
+        result["pending_admin"] = pending
+        result["notice"] = "内容可继续核对。由收件人补全管理信息后，再核对正式版本。"
+        if result["status"] == "review_complete":
+            result["status"] = "needs_admin"
     return result, sheet
 
 
@@ -148,7 +158,8 @@ def main():
         print(json.dumps({"status": "check_error", "score": None, "detail": str(exc)}, ensure_ascii=False))
         return 2
     print(json.dumps({k: v for k, v in result.items() if k != "checks"}, ensure_ascii=False))
-    return {"review_complete": 0, "hold": 1, "needs_review": 3, "needs_evidence_review": 3}[result["status"]]
+    return {"review_complete": 0, "hold": 1, "needs_review": 3, "needs_evidence_review": 3,
+            "needs_admin": 3}[result["status"]]
 
 
 if __name__ == "__main__":

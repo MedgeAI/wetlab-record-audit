@@ -56,6 +56,18 @@ class IntakeTests(PackageFixture):
         self.assertFalse(q["submitted"])
         self.assertNotIn("visible_pages", q)
 
+    def test_administrative_fields_are_not_evidence_requests(self):
+        one = self.package(dict(record(3), record_id="", provider=""))
+        two = self.package(record(3), "formal")
+        batch = intake.run([one, two], self.home / "queue")
+        pending, known = batch["items"]
+        self.assertEqual(pending["pending_admin"], ["record_id", "provider"])
+        self.assertNotIn("pending_admin", known)
+        self.assertEqual(pending["known_gaps"], 0)
+        self.assertEqual(pending["source_requests"], [])
+        self.assertEqual(pending["status"], "needs_review")
+        self.assertEqual(len(batch["shared_bytes"]), 1)
+
     def test_mismatched_ledger_isolated_from_legacy_input(self):
         one = self.package(record(3))
         original = self.home / "old.zip"

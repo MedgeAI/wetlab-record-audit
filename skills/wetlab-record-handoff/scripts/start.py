@@ -9,13 +9,16 @@ import re
 import stat
 import tempfile
 import unicodedata
+import uuid
 from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_STORED
 
 if __package__:
     from .preflight import screen
+    from .record_format import PENDING_PROVIDER, pending_admin
     from .record_format import archive_member, draft, parse, portable, references, require, text, validate
 else:
     from preflight import screen
+    from record_format import PENDING_PROVIDER, pending_admin
     from record_format import archive_member, draft, parse, portable, references, require, text, validate
 
 
@@ -155,6 +158,26 @@ def build(archive, record, names, reader, selected):
                 "notice": "仅结构与附件回读完成，尚未严格质检或提交。"}
 
 
+def complete_defaults(form, existing, source):
+    """Retain recorded identities. Only the two administrative fields may be deferred."""
+    require(isinstance(form, dict), "正文应为对象")
+    for field in ("record_id", "provider"):
+        previous = (existing or {}).get(field)
+        value = form.get(field)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            if text(previous):
+                form[field] = previous
+            elif field == "provider":
+                form[field] = PENDING_PROVIDER
+            else:
+                # Pre-existing forms without a draft need the same ID on preview and retry.
+                data = {k: v for k, v in form.items() if k not in ("record_id", "provider")}
+                seed = json.dumps([str(source.absolute()), data], ensure_ascii=False, sort_keys=True)
+                form[field] = "TMP-" + hashlib.sha256(seed.encode()).hexdigest()[:16].upper()
+        elif text(previous):
+            require(value == previous, "不能用覆盖稿更换 " + field)
+
+
 def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False):
     if preview:
         require(out is None, "预览不写入目录")
@@ -184,15 +207,19 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False):
             info["preflight"] = screen(None, names, reader)
             if preview:
                 return dict(info, status="needs_fields", sources=list(names), notice="仅预览，缺正文，未写文件。")
-            info.update(status="needs_fields", sources=list(names),
-                        notice="已建工作草稿。请读取本例原件填写正文和引用，未生成交接包。")
+            work = draft()
+            work.update(record_id="TMP-" + uuid.uuid4().hex[:16].upper(), provider=PENDING_PROVIDER)
+            info.update(status="needs_fields", sources=list(names), record_id=work["record_id"],
+                        pending_admin=pending_admin(work),
+                        notice="已建草稿。根据原件填写正文和附件引用。已有正式编号或供方名就填入，未知时保留默认值。")
             out.mkdir(parents=True, mode=0o700)
-            (out / "meta.draft.json").write_bytes(encode(draft()))
+            (out / "meta.draft.json").write_bytes(encode(work))
         else:
+            complete_defaults(form, existing, source)
             validate(form)
-            for k in ("record_id", "provider"):
-                if existing and existing.get(k):
-                    require(form[k] == existing[k], "不能用覆盖稿更换 " + k)
+            pending = pending_admin(form)
+            if pending:
+                info["pending_admin"] = pending
             code = form["record_id"]
             portable(code)
             require(re.fullmatch(r"[a-zA-Z0-9_-]+", code), "记录编号应可直接用作单例文件名")
@@ -206,6 +233,8 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False):
             with tempfile.TemporaryDirectory(dir=out) as temp:
                 archive = Path(temp) / (code + ".zip")
                 info.update(build(archive, form, names, reader, selected), excluded=exclusions)
+                if pending:
+                    info["notice"] = "已打包。管理信息由接收方补录，无需供方另填登记表。"
                 ledger = Path(temp) / "handoff.json"
                 ledger.write_bytes(encode(info))
                 archive.rename(out / archive.name)

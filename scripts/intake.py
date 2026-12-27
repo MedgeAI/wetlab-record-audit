@@ -68,6 +68,8 @@ def run(archives, out, *, profile=None, feedback=None, compare_pages=False):
         for field in ("record_id", "zip_sha256", "status", "feedback_sha256", "source_requests"):
             item[field] = result[field]
         item["handoff_sha256"] = sheet.get("handoff_sha256")
+        if result.get("pending_admin"):
+            item["pending_admin"] = result["pending_admin"]
         item["hints"] = result["scope_hints"] + result["preflight"]["signals"]
         item["known_gaps"] = result.get("handoff", {}).get("known_gaps", 0)
         item["first_read"] = reading_order(item, result, sheet)

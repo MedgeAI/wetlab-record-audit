@@ -45,6 +45,48 @@ class PackageFixture(unittest.TestCase):
 
 
 class SchemaTests(PackageFixture):
+    def test_new_drafts_keep_distinct_temporary_ids_until_reused(self):
+        one = self.home / "first"
+        draft_info = start.prepare(self.src, one)
+        second = start.prepare(self.src, self.home / "second")
+        body = json.loads((one / "meta.draft.json").read_bytes())
+        self.assertRegex(body["record_id"], r"^TMP-[0-9A-F]{16}$")
+        self.assertNotEqual(body["record_id"], second["record_id"])
+        self.assertEqual(body["provider"], record_format.PENDING_PROVIDER)
+        self.assertEqual(draft_info["record_id"], body["record_id"])
+        body.update({k: v for k, v in record().items() if k not in ("record_id", "provider")})
+        archive = self.package(body)
+        ledger = json.loads((archive.parent / "handoff.json").read_bytes())
+        self.assertEqual(ledger["pending_admin"], ["record_id", "provider"])
+        self.assertNotIn("known_gaps", ledger)
+        self.assertEqual(archive.stem, draft_info["record_id"])
+        self.assertEqual(start.prepare(archive, self.home / "retry")["sha256"], ledger["sha256"])
+
+    def test_existing_form_can_defer_only_admin_fields(self):
+        body = dict(record(), record_id=None, provider="  ")
+        original = self.src / "meta.json"
+        original.write_bytes(start.encode(body))
+        before = original.read_bytes()
+        preview = start.prepare(self.src, None, preview=True)
+        built = start.prepare(self.src, self.home / "out")
+        self.assertEqual(built["pending_admin"], ["record_id", "provider"])
+        self.assertEqual(preview["record_id"], built["record_id"])
+        self.assertEqual(before, original.read_bytes())
+        for field in ("conclusion", "objective"):
+            with self.assertRaisesRegex(ValueError, field):
+                self.package(dict(body, **{field: ""}), "invalid-" + field)
+        self.raw.unlink()
+        with self.assertRaisesRegex(ValueError, "引用未找到"):
+            start.prepare(self.src, self.home / "no-attachment")
+
+    def test_overlay_omissions_preserve_known_identity(self):
+        (self.src / "meta.json").write_bytes(start.encode(record()))
+        archive = self.package(dict(record(), provider=None, record_id=""))
+        self.assertEqual(archive.stem, "DEMO_1")
+        self.assertNotIn("pending_admin", json.loads((archive.parent / "handoff.json").read_bytes()))
+        with ZipFile(archive) as z:
+            self.assertEqual(json.loads(z.read("DEMO_1/meta.json"))["provider"], "示例组")
+
     def test_raw_draft_never_ships_and_no_strict_import(self):
         out = self.home / "draft"
         code = ("import sys, runpy\n"

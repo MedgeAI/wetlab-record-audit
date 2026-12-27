@@ -2,6 +2,8 @@
 
 同一套 Schema，两个可单独安装的技能。供方负责给出可核实的原件和记录范围，收件团队按完整交件独立核查。两端都不自动领取、投递或标记验收。
 
+没有正式编号、供方名称或登记表时，供方先整理，按临时编号交件。接收方在[收件时补录](references/intake.md#补录管理信息)，不向供方重复索取管理资料。
+
 | 使用方 | 技能 | 产物 |
 |---|---|---|
 | 供方 | [wetlab-record-handoff](https://github.com/MedgeAI/wetlab-record-handoff) | Schema 1.0 单例 ZIP 与包外 `handoff.json`。缺正文时先建工作稿 |
@@ -9,7 +11,7 @@
 
 ## 分发
 
-给供方转发[独立公开仓库和使用提示](https://github.com/MedgeAI/wetlab-record-handoff)或[最新版供方 ZIP](https://github.com/MedgeAI/wetlab-record-handoff/releases/latest/download/wetlab-record-handoff.zip)。两仓库均公开，实验原件、工作稿和回执不得提交到仓库。
+给供方转发[微信消息与提示词](https://github.com/MedgeAI/wetlab-record-handoff/blob/main/handoff.txt)或[最新版供方 ZIP](https://github.com/MedgeAI/wetlab-record-handoff/releases/latest/download/wetlab-record-handoff.zip)。两仓库均公开，实验原件、工作稿和回执不得提交到仓库。
 
 供方仓库的[同步任务](https://github.com/MedgeAI/wetlab-record-handoff/actions/workflows/sync.yml)计划每小时第 17、47 分钟读取本仓库 main 分支的[供方目录](skills/wetlab-record-handoff)。只同步清单内的八个文件，不复制本仓库历史。内容未变时复用已有版本。临时需要发布时，可在供方仓库的 Actions 页面手动运行同步。清单或共享源不匹配时先检查构建与同步日志。
 

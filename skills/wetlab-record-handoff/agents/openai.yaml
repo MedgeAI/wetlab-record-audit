@@ -1,4 +1,4 @@
 interface:
   display_name: "整理实验记录并打包交接"
-  short_description: "按编号整理实验原件，标出结果出处，打包可核对的记录并列出待补材料"
-  default_prompt: "请用 $wetlab-record-handoff 整理我指定的资料，逐份标出结果出处。已核实的按编号打包，缺关键资料的列入待补清单。告诉我应发回哪个文件夹，草稿留在本地，不上传。"
+  short_description: "整理现有实验资料，标出结果出处，缺正式编号时自动使用临时编号打包"
+  default_prompt: "请用 $wetlab-record-handoff 整理我指定的资料。缺正式编号用临时编号，供方信息留给收件方后补。能核实的先打包，只有文稿也先整理。仅列出缺少的关键实验依据，告诉我发回哪个文件夹，不上传。"

@@ -27,6 +27,7 @@ INTERNAL = (
     "scripts/bio_profile.py",
     "scripts/check_feedback.py",
     "scripts/check_meta_evidence.py",
+    "scripts/complete_admin.py",
     "scripts/fact_review.py",
     "scripts/intake.py",
     "scripts/page_index.py",

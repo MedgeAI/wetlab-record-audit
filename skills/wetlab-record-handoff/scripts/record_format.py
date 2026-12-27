@@ -10,8 +10,20 @@ else:
 
 FIELDS = ("purpose", "procedure", "result", "analysis", "next_action", "next_reason")
 LISTS = ("equipment", "materials", "consumables")
+PENDING_PROVIDER = "待接收方补录"
 PLACEHOLDERS = {"原记录未记载", "未记载", "未记录", "无记录", "无", "不适用",
                 "N/A", "NA", "n/a", "na", "-", "—"}
+
+
+def pending_admin(record):
+    """Only the reserved handoff values are provisional, even without the ledger."""
+    missing = []
+    code = record.get("record_id")
+    if isinstance(code, str) and re.fullmatch(r"TMP-[A-Fa-f0-9]{16}", code):
+        missing.append("record_id")
+    if record.get("provider") == PENDING_PROVIDER:
+        missing.append("provider")
+    return missing
 
 
 def require(test, message):

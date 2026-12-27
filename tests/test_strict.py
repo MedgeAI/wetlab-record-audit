@@ -8,9 +8,9 @@ from tests.test_schema import PackageFixture, record
 
 
 class StrictTests(PackageFixture):
-    def completed_fixture(self):
+    def completed_fixture(self, **fields):
         # Synthetic arithmetic input, not an assessment of a real record.
-        archive = self.package(record(3))
+        archive = self.package(dict(record(3), **fields))
         _, sheet = strict_qc.inspect(archive)
         sheet.update(reviewer="Synthetic fixture", effective_step_count=3,
                      scope_review={"scope": "样条 R", "status": "pass", "source": "第1页",
@@ -39,6 +39,16 @@ class StrictTests(PackageFixture):
         self.assertEqual(result["status"], "hold")
         self.assertIsNone(result["score"])
         self.assertEqual(before, archive.read_bytes())
+
+    def test_pending_admin_survives_without_ledger_and_does_not_change_content_score(self):
+        archive, sheet = self.completed_fixture(provider="")
+        result = self.check(archive, sheet)
+        self.assertEqual(result["pending_admin"], ["provider"])
+        self.assertEqual(result["status"], "needs_admin")
+        self.assertEqual(result["score"], 96.0)
+        row, _ = strict_qc.inspect(archive, profile="bio", intake=True)
+        self.assertEqual(row["pending_admin"], ["provider"])
+        self.assertEqual(row["status"], "needs_review")
 
     def test_strict_is_independent_and_rebuilds_prompts(self):
         archive, sheet = self.completed_fixture()
@@ -111,6 +121,14 @@ class StrictTests(PackageFixture):
 
 
 class LinkTests(PackageFixture):
+    def test_deferred_supplier_is_not_a_formal_receipt(self):
+        archive = self.package(dict(record(), provider=""))
+        receipt = dict(status="verified", case="DEMO_1", taskId=10, projectId=1, versionId=20,
+                       size=archive.stat().st_size, sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+        manifest = dict(case="DEMO_1", taskId=10, versionId=20, reasonId=4, files={})
+        with self.assertRaisesRegex(check_feedback.Unconfirmed, "补录"):
+            check_feedback.check(archive, receipt, self.home / "unused.txt", manifest, {})
+
     def test_version_and_report_must_match(self):
         archive = self.package(record())
         report = self.home / "report.md"
