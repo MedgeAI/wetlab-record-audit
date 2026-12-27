@@ -1,0 +1,4 @@
+interface:
+  display_name: "湿实验记录 · 供方交接"
+  short_description: "从非标原件整理单例正文，核对来源与附件，输出标准包和交接清单"
+  default_prompt: "请使用 $wetlab-record-handoff 整理这份既有记录，完成标准化交接后停止。"

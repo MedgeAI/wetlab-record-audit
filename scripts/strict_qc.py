@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 from zipfile import BadZipFile
 
@@ -47,9 +48,23 @@ def bind_handoff(ledger, raw, context, sheet):
             "excluded": len(excluded), "known_gaps": len(gaps)}
 
 
-def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None):
+def scope_hints(meta):
+    """Read-order hints only. Do not promote a supplier's prose to a decision."""
+    body = "\n".join([meta["title"], meta["objective"], meta["conclusion"], meta["design"]["summary"],
+                      *(v for s in meta["steps"] for v in s.values() if isinstance(v, str))])
+    hints = []
+    if re.search(r"同(?:一)?序列[^。；\n]{0,16}共用|同一编号分别配制[^。；\n]{0,18}和"
+                 r"|(?:两册|配套样品)[^。；\n]{0,32}对应第[0-9一二三四五六七八九十]+行"
+                 r"|按单一样品行|本组供试液单独制备", body):
+        hints.append({"code": "batch_boundary", "question": "是否只取同批的一行？核共用项、配对记录和完整结果范围。"})
+    if re.search(r"超声(?:处理)?[，,、。 ]*(?:取出)?(?:放冷|自然冷却).{0,14}(稀释|刻度|定容)", body):
+        hints.append({"code": "page_amendment", "question": "核对该行、手写改注和页末补记，确认是否沿用了划去的印刷内容。"})
+    return hints
+
+
+def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, intake=False):
     require(profile in (None, "bio"), "不支持的复核类型")
-    context = {}
+    context = {"intake": intake}
     before = archive.stat()
     with archive.open("rb") as stream:
         fingerprint = digest(stream)
@@ -75,6 +90,9 @@ def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None):
               "notice": "本地复核，原件归属、完整性和独立性须据实判定。未放行、未提交。"}
     if handoff is not None:
         result["handoff"] = bind_handoff(ledger, raw, context, sheet)
+    if intake:
+        result["preflight"] = context["preflight"]
+        result["scope_hints"] = scope_hints(meta)
     issues = []
     if checks["步骤数"] < 3:
         issues.append("列出的步骤不足三步，先核实际执行，不拆步凑数")

@@ -1,0 +1,26 @@
+# 湿实验记录交接与复核
+
+同一套 Schema，两个可单独安装的技能。供方负责给出可核实的原件和记录范围，收件团队按完整交件独立核查。两端都不自动领取、投递或标记验收。
+
+| 使用方 | 技能 | 产物 |
+|---|---|---|
+| 供方 | [wetlab-record-handoff](skills/wetlab-record-handoff/SKILL.md) | Schema 1.0 单例 ZIP 与包外 `handoff.json`。缺正文时先建工作稿 |
+| 收件团队 | [wetlab-record-audit](SKILL.md) | 同号及同源索引、各单待审底稿、同版复算和回执分流 |
+
+## 分发
+
+用 Python 3.9 或更高版本在仓库根目录运行。指定新的仓库外目录。
+
+~~~sh
+python tools/build_skills.py --out "../交付"
+~~~
+
+输出两个同名目录与两个 ZIP。将所需目录放进技能目录，或将相应 ZIP 发给使用者解压安装。只给供方分发 `wetlab-record-handoff.zip`。内部包也含标准化能力，能独立处理散件。仓库根目录原有 CLI 路径保持可用。
+
+- 供方可先用 `scripts/start.py` 的 `--preview` 检查关键缺口，再用 `--out` 成包。[交接说明](references/schema.md)
+- 收件方用 `scripts/intake.py` 读一个或多个单例包，各自放在同版清单旁。可选 `--compare-pages` 需要 PyMuPDF。[收件初查](references/intake.md)
+- 预警只影响核查顺序。每份送审包由未制稿的复核人从原件出发独立裁决。[严检与反馈](references/strict-qc.md)
+
+## 维护
+
+供方目录自包含，六份共享代码与规则以根目录为准。修改共享源文件时运行 `python tools/build_skills.py --sync` 更新副本。未同步时常规打包会报错。运行 `python -B -m unittest discover -s tests` 验证两份技能的独立安装和交接。仓库只使用合成测试，真实记录、工作底稿和回执留在本地。

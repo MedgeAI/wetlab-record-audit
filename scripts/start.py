@@ -12,8 +12,10 @@ import unicodedata
 from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_STORED
 
 if __package__:
+    from .preflight import screen
     from .record_format import archive_member, draft, parse, portable, references, require, text, validate
 else:
+    from preflight import screen
     from record_format import archive_member, draft, parse, portable, references, require, text, validate
 
 
@@ -153,9 +155,12 @@ def build(archive, record, names, reader, selected):
                 "notice": "仅结构与附件回读完成，尚未严格质检或提交。"}
 
 
-def prepare(source, out, meta=None, exclude=None, *, gaps=None):
-    require(not out.exists(), "请使用新的包外输出目录")
-    require(not source.is_dir() or not out.resolve().is_relative_to(source.resolve()), "输出必须放在输入目录外")
+def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False):
+    if preview:
+        require(out is None, "预览不写入目录")
+    else:
+        require(out is not None and not out.exists(), "请使用新的包外输出目录")
+        require(not source.is_dir() or not out.resolve().is_relative_to(source.resolve()), "输出必须放在输入目录外")
     with inputs(source) as (paths, reader):
         names = inventory(paths)
         existing = None
@@ -176,6 +181,9 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None):
             lines = gaps.read_text(encoding="utf-8-sig").splitlines()
             info["known_gaps"] = list(dict.fromkeys(s.strip() for s in lines if s.strip()))
         if form is None and meta is None:
+            info["preflight"] = screen(None, names, reader)
+            if preview:
+                return dict(info, status="needs_fields", sources=list(names), notice="仅预览，缺正文，未写文件。")
             info.update(status="needs_fields", sources=list(names),
                         notice="已建工作草稿。请读取本例原件填写正文和引用，未生成交接包。")
             out.mkdir(parents=True, mode=0o700)
@@ -190,6 +198,10 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None):
             require(re.fullmatch(r"[a-zA-Z0-9_-]+", code), "记录编号应可直接用作单例文件名")
             exclusions = parse(exclude.read_bytes()) if exclude else {}
             selected = mapping(form, names, exclusions)
+            info["preflight"] = screen(form, {p: names[p] for p in sorted(selected)}, reader)
+            if preview:
+                return dict(info, status="preview", record_id=code, steps=len(form["steps"]),
+                            notice="仅预览，未打包或评分。")
             out.mkdir(parents=True, mode=0o700)
             with tempfile.TemporaryDirectory(dir=out) as temp:
                 archive = Path(temp) / (code + ".zip")
@@ -206,19 +218,21 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="单份原始文件、单例目录或 ZIP")
-    parser.add_argument("--out", type=Path, required=True, help="新建的包外工作目录")
+    destination = parser.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--out", type=Path, help="新建的包外工作目录")
+    destination.add_argument("--preview", action="store_true", help="只读检查正文与材料线索，不建工作目录")
     parser.add_argument("--meta", type=Path, help="整理人依据原件填好的 1.0 正文")
     parser.add_argument("--exclude", type=Path, help="可选，包外 JSON 对象，逐项说明不随包文件的理由")
     parser.add_argument("--gaps", type=Path, help="可选，包外已有缺口说明，UTF-8 每行一项")
     args = parser.parse_args()
     try:
-        result = prepare(args.source, args.out, args.meta, args.exclude, gaps=args.gaps)
+        result = prepare(args.source, args.out, args.meta, args.exclude, gaps=args.gaps, preview=args.preview)
     except (ValueError, TypeError, OSError, BadZipFile, RuntimeError) as exc:
         print(json.dumps({"status": "input_error", "detail": str(exc)}, ensure_ascii=False))
         return 2
     print(json.dumps({k: v for k, v in result.items() if k not in ("sources", "attachments", "excluded", "known_gaps")},
                      ensure_ascii=False))
-    return 0 if result["status"] == "schema_ready" else 3
+    return 0 if result["status"] in ("schema_ready", "preview") else 3
 
 
 if __name__ == "__main__":

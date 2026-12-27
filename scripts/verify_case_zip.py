@@ -85,6 +85,12 @@ def verify(archive, originals=None, *, ai_only=False, review=None, context=None)
             if member in files:
                 notes[path] = package.read(member).decode("utf-8-sig", errors="replace")
         if context is not None:
+            if context.get("intake"):
+                if __package__:
+                    from .preflight import screen
+                else:
+                    from preflight import screen
+                context["preflight"] = screen(record, {k: str(base / k) for k in sorted(members)}, package.open)
             context.update(meta=record, members=members,
                            notes={k: v for k, v in notes.items() if k in references})
         result["逐字段核查提示（不自动扣分）"] = review_prompts(record, notes)
