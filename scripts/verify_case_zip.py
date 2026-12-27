@@ -5,37 +5,29 @@ import hashlib
 import json
 import re
 from pathlib import Path, PurePosixPath
+from zipfile import ZipFile, BadZipFile
+import unicodedata
 
 if __package__:
     from . import delivery_fields, audit_controls as controls
     from .review_checks import review_prompts
+    from .record_format import archive_member, parse, require, validate
 else:
     import delivery_fields, audit_controls as controls
     from review_checks import review_prompts
-from zipfile import ZipFile
+    from record_format import archive_member, parse, require, validate
 
 
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
-
-
-_PLACEHOLDERS = {
-    "原记录未记载", "未记载", "未记录", "无记录", "无", "不适用",
-    "N/A", "NA", "n/a", "na", "-", "—",
-}
-
-
-def verify(archive, originals=None, *, ai_only=False, review=None):
+def verify(archive, originals=None, *, ai_only=False, review=None, context=None):
     if originals is not None:
         require(originals.is_dir(), f"原实验目录不存在 {originals}")
     with ZipFile(archive) as package:
         names = package.namelist()
-        require(len(names) == len(set(names)), "ZIP 包含重复条目")
-        for name in names:
-            parts = name.rstrip("/").split("/")
-            require(all(p not in ("", ".", "..") for p in parts)
-                    and "\\" not in name and ":" not in name, f"非法路径 {name}")
+        require(len(names) == len({unicodedata.normalize("NFC", n).casefold() for n in names}),
+                "ZIP 包含重复或大小写冲突的条目")
+        for entry in package.infolist():
+            name = entry.filename
+            archive_member(entry)
             require(not name.lower().endswith(".zip"), f"发现嵌套 ZIP {name}")
         files = {name for name in names if not name.endswith("/")}
         metas = [name for name in files if PurePosixPath(name).name == "meta.json"]
@@ -43,39 +35,12 @@ def verify(archive, originals=None, *, ai_only=False, review=None):
         base = PurePosixPath(metas[0]).parent
         require(all(PurePosixPath(p).is_relative_to(base) for p in files),
                 "实验目录之外存在文件")
-        require(package.testzip() is None, "ZIP CRC 校验失败")
-        record = json.loads(package.read(metas[0]).decode("utf-8"))
-        require(record["schema_version"] == "1.0", "版本与 1.0 规范不符")
-        if not ai_only:
-            delivery_fields.require_public(record)
-        root_keys = {"schema_version", "record_id", "title", "provider", "operator", "objective",
-                     "conditions", "design", "steps", "conclusion"}
-        require(all(k in root_keys or k.startswith("x_") for k in record), "正文扩展字段应以 x_ 开头")
-        for key in ("record_id", "provider", "title", "objective", "conclusion"):
-            require(isinstance(record[key], str) and record[key].strip(), f"缺少 {key}")
-        for key in ("equipment", "materials", "consumables"):
-            items = record["conditions"][key]
-            require(isinstance(items, list) and all(isinstance(v, str) for v in items),
-                    f"清单类型错误 {key}")
-        design = record["design"]
-        require(isinstance(design["summary"], str) and isinstance(design["planned_steps"], list)
-                and all(isinstance(v, str) for v in design["planned_steps"]), "计划字段类型错误")
-        steps = record["steps"]
-        require(isinstance(steps, list) and steps, "缺少实际步骤")
-        text_fields = ("purpose", "procedure", "result", "analysis", "next_action", "next_reason")
-        step_keys = {"step_no", "name", "attachments", *text_fields}
-        for number, step in enumerate(steps, 1):
-            require(all(k in step_keys or k.startswith("x_") for k in step),
-                    f"步骤 {number} 有未加 x_ 前缀的扩展字段")
-            require(type(step["step_no"]) is int and step["step_no"] == number,
-                    f"步号异常 {number}")
-            require(isinstance(step["name"], str) and step["name"].strip(), f"步骤 {number} 无名称")
-            for key in text_fields:
-                require(isinstance(step[key], str), f"步骤 {number} 的 {key} 应为文本")
-                value = step[key].strip()
-                require(value, f"步骤 {number} 的 {key} 为空字段，结构不合格")
-                require(value not in _PLACEHOLDERS,
-                        f"步骤 {number} 的 {key} 为占位话，结构不合格")
+        # A strict read streams every file for SHA-256 and CRC in one pass.
+        if context is None:
+            require(package.testzip() is None, "ZIP CRC 校验失败")
+        record = parse(package.read(metas[0]))
+        validate(record, allow_private=ai_only)
+        design, steps = record["design"], record["steps"]
         references = set()
         count = 0
         for owner in [design, *steps]:
@@ -104,11 +69,24 @@ def verify(archive, originals=None, *, ai_only=False, review=None):
                     matched += 1
         result = {"记录编号": record["record_id"], "步骤数": len(steps), "包内附件数": len(files)-1,
                 "附件引用数": count, "被引用文件数": len(references), "逐字节核对原件数": matched}
+        archived = {str(PurePosixPath(p).relative_to(base)) for p in files - set(metas)}
+        result["未引用附件"] = sorted(archived - references)
+        members = {}
+        if context is not None:
+            for path in sorted(archived):
+                h = hashlib.sha256()
+                with package.open(str(base / path)) as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        h.update(block)
+                members[path] = h.hexdigest()
         notes = {}
-        for path in ("files/source_note.txt", "files/source_note.md", "files/evidence_scope.txt", "files/evidence_scope.md", "files/delivery_notes.txt"):
+        for path in ("files/source_scope.md", "files/source_note.txt", "files/source_note.md", "files/evidence_scope.txt", "files/evidence_scope.md", "files/delivery_notes.txt"):
             member = str(base / path)
             if member in files:
                 notes[path] = package.read(member).decode("utf-8-sig", errors="replace")
+        if context is not None:
+            context.update(meta=record, members=members,
+                           notes={k: v for k, v in notes.items() if k in references})
         result["逐字段核查提示（不自动扣分）"] = review_prompts(record, notes)
         plan = controls.plan_check(design["planned_steps"], len(steps))
         result["计划覆盖"] = plan
@@ -120,7 +98,7 @@ def verify(archive, originals=None, *, ai_only=False, review=None):
         require(not any(c["state"]=="mismatch" for c in claims),
                 "附件说明与文件不一致 "+str([c for c in claims if c["state"]=="mismatch"][:5]))
         if review is not None:
-            audit = json.loads(review.read_text(encoding="utf-8-sig"))
+            audit = parse(review.read_bytes())
             require(audit.get("record_id") == record["record_id"], "底稿编号不符")
             digest = hashlib.sha256()
             with Path(archive).open("rb") as stream:
@@ -150,7 +128,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         result = verify(args.archive, args.originals, ai_only=args.ai_only, review=args.review)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, BadZipFile, TypeError, KeyError, AttributeError, RuntimeError) as exc:
         parser.exit(1, f"核对失败：{exc}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if args.ai_only and result["步骤数"] < 3:

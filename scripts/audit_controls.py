@@ -9,7 +9,7 @@ import re
 from threading import RLock
 from zipfile import ZipFile
 
-REV = "2026-12-23.1"
+REV = "2026-12-27.1"
 REF = re.compile(
     r"(?:步骤\s*|第\s*(?=\d+(?:\s*步|\s*[-–—~～至到]\s*第?\d+\s*步)))(\d{1,6})(?!\d)(?:\s*(?:步\s*)?[-–—~～至到]\s*(?:第|步骤)?\s*(\d{1,6})(?!\d))?\s*步?"
 )
@@ -18,6 +18,14 @@ CELL = re.compile(
     r"(?<![A-Za-z0-9_:：])(?:(?:'([^']+)'|([A-Za-z0-9_.]+))!)?\$?([a-zA-Z]{1,3})\$?([1-9]\d{0,6})\s*(?:的值|单元格)?\s*(更正为|修正为|改为|实际为|数值为|值为|为|=|是|：|:)\s*("
     + NUM
     + r")(?![\d.])"
+)
+# Ranges need context. Never compare a range's first value to its last cell.
+_ADDR = r"\$?[A-Za-z]{1,3}\$?[1-9]\d{0,6}"
+_SPAN = r"\s*[-–—~～至到]\s*"
+_VALUE = r"\s*(?:的值|单元格)?\s*(?:更正为|修正为|改为|实际为|数值为|值为|为|=|是|：|:)\s*"
+RANGE = re.compile(
+    rf"(?<![A-Za-z0-9_])(?P<address>{_ADDR}(?P<cells>\s*[:：\-–—~～至到]\s*{_ADDR})?)"
+    rf"{_VALUE}{NUM}(?P<values>{_SPAN}{NUM})?(?![\d.])"
 )
 RGB = re.compile(
     r"RGB\s*(?:各通道)?\s*(?:全图)?最大(?:值)?\s*(?:为|=|是|:|：)?\s*(\d{1,3})(?![\d.])",
@@ -141,6 +149,17 @@ def claims(record):
                 continue
             loc = f"{key}.attachments[{j}].description"
             ext = Path(path).suffix.lower()
+            ranges = []
+            if ext == ".xlsx":
+                for match in RANGE.finditer(desc):
+                    if not (match["cells"] or match["values"]):
+                        continue
+                    ranges.append(match.span())
+                    item = found.setdefault((path, "range", match[0]), dict(
+                        file=path, sheet="", address=match["address"], claim=None,
+                        unit="需核语境", range_text=match[0], state="manual", locations=[]))
+                    if loc not in item["locations"]:
+                        item["locations"].append(loc)
             for mat in (
                 CELL.finditer(desc)
                 if ext == ".xlsx"
@@ -148,6 +167,8 @@ def claims(record):
                 if ext in (".jpg", ".jpeg", ".png")
                 else []
             ):
+                if any(mat.start() < end and start < mat.end() for start, end in ranges):
+                    continue
                 if ext == ".xlsx":
                     sheet = mat[1] or mat[2] or ""
                     address = mat[3].upper() + mat[4]
@@ -185,7 +206,8 @@ def inspect_claims(record, archive, prefix, cells=None):
     items = claims(record)
     byfile = defaultdict(list)
     for item in items:
-        byfile[item["file"]].append(item)
+        if "range_text" not in item:
+            byfile[item["file"]].append(item)
     for path, group in byfile.items():
         try:
             if path.lower().endswith(".xlsx"):
@@ -208,9 +230,7 @@ def inspect_claims(record, archive, prefix, cells=None):
                     ]
                     item["read"] = [[n, v[:96]] for n, v in matches[:4]]
                     if (
-                        matches
-                        and all(re.fullmatch(NUM, v.strip()) for _, v in matches)
-                        and len({Decimal(v.strip()) for _, v in matches}) == 1
+                        len(matches) == 1 and re.fullmatch(NUM, matches[0][1].strip())
                     ):
                         item["actual"] = matches[0][1].strip()
             else:

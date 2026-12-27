@@ -1,0 +1,183 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "湿实验记录 1.0 交接结构",
+  "description": "静态字段检查。连续步号、占位话、内部信息、附件实存与实际交接路径由 start.py 另核。",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "record_id",
+    "provider",
+    "title",
+    "objective",
+    "conclusion",
+    "conditions",
+    "design",
+    "steps"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "record_id": {
+      "$ref": "#/definitions/text"
+    },
+    "provider": {
+      "$ref": "#/definitions/text"
+    },
+    "title": {
+      "$ref": "#/definitions/text"
+    },
+    "objective": {
+      "$ref": "#/definitions/text"
+    },
+    "conclusion": {
+      "$ref": "#/definitions/text"
+    },
+    "operator": {
+      "type": "string"
+    },
+    "conditions": {
+      "$ref": "#/definitions/conditions"
+    },
+    "design": {
+      "$ref": "#/definitions/design"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/step"
+      },
+      "minItems": 1
+    }
+  },
+  "patternProperties": {
+    "^x_": {}
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "text": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "strings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/text"
+      }
+    },
+    "attachment": {
+      "type": "object",
+      "required": [
+        "path",
+        "description"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/definitions/text"
+        },
+        "description": {
+          "$ref": "#/definitions/text"
+        }
+      },
+      "patternProperties": {
+        "^x_": {}
+      },
+      "additionalProperties": false
+    },
+    "conditions": {
+      "type": "object",
+      "required": [
+        "equipment",
+        "materials",
+        "consumables"
+      ],
+      "properties": {
+        "equipment": {
+          "$ref": "#/definitions/strings"
+        },
+        "materials": {
+          "$ref": "#/definitions/strings"
+        },
+        "consumables": {
+          "$ref": "#/definitions/strings"
+        }
+      },
+      "patternProperties": {
+        "^x_": {}
+      },
+      "additionalProperties": false
+    },
+    "design": {
+      "type": "object",
+      "required": [
+        "summary",
+        "planned_steps"
+      ],
+      "properties": {
+        "summary": {
+          "$ref": "#/definitions/text"
+        },
+        "planned_steps": {
+          "$ref": "#/definitions/strings"
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/attachment"
+          }
+        }
+      },
+      "patternProperties": {
+        "^x_": {}
+      },
+      "additionalProperties": false
+    },
+    "step": {
+      "type": "object",
+      "required": [
+        "step_no",
+        "name",
+        "purpose",
+        "procedure",
+        "result",
+        "analysis",
+        "next_action",
+        "next_reason"
+      ],
+      "properties": {
+        "step_no": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "name": {
+          "$ref": "#/definitions/text"
+        },
+        "purpose": {
+          "$ref": "#/definitions/text"
+        },
+        "procedure": {
+          "$ref": "#/definitions/text"
+        },
+        "result": {
+          "$ref": "#/definitions/text"
+        },
+        "analysis": {
+          "$ref": "#/definitions/text"
+        },
+        "next_action": {
+          "$ref": "#/definitions/text"
+        },
+        "next_reason": {
+          "$ref": "#/definitions/text"
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/attachment"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

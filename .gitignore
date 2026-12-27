@@ -1,1 +1,13 @@
 .DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Keep working records, review sheets and export bundles out of version control.
+*.zip
+meta.draft.json
+handoff.json
+review.json
+result.json
+/工作/
+/复核/
