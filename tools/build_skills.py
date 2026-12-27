@@ -16,6 +16,7 @@ SUPPLIER = ROOT / "skills" / HANDOFF
 ENTRY = ("SKILL.md", "agents/openai.yaml")
 SHARED = (
     "scripts/start.py",
+    "scripts/finish.py",
     "scripts/record_format.py",
     "scripts/delivery_fields.py",
     "scripts/preflight.py",
@@ -111,7 +112,7 @@ def write_skill(out, skill, files):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--sync", action="store_true", help="从根目录更新六份共享副本")
+    parser.add_argument("--sync", action="store_true", help="从根目录更新共享副本")
     parser.add_argument("--out", type=Path, help="新建的交付目录，省略时只检查或同步共享副本")
     args = parser.parse_args()
     try:

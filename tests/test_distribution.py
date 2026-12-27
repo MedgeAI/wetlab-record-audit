@@ -12,7 +12,7 @@ from tools.build_skills import AUDIT, HANDOFF, ROOT, SHARED
 BUILD = "tools/build_skills.py"
 EXTERNAL_FILES = {
     "SKILL.md", "agents/openai.yaml", "references/schema.md", "references/meta.schema.json",
-    "scripts/start.py", "scripts/record_format.py", "scripts/preflight.py", "scripts/delivery_fields.py",
+    "scripts/start.py", "scripts/finish.py", "scripts/record_format.py", "scripts/preflight.py", "scripts/delivery_fields.py",
 }
 
 
@@ -56,6 +56,16 @@ class DistributionTests(PackageFixture):
             self.assertTrue((review / f).is_file(), f)
         sheet = json.loads((review / "001/review.json").read_bytes())
         self.assertEqual(sheet["zip_sha256"], json.loads((case / "handoff.json").read_bytes())["sha256"])
+        work = self.home / "selected"
+        shutil.copytree(case, work / "已整理/case")
+        batch = self.home / "交接.zip"
+        packed = self.cli(supplier, "scripts/finish.py", "pack", self.src, work, "--out", batch)
+        self.assertEqual(json.loads(packed)["ready"], 1)
+        received, restored = self.home / "received", self.home / "restored"
+        with ZipFile(batch) as z:
+            z.extractall(received)
+        self.cli(self.home / AUDIT / AUDIT, "scripts/finish.py", "restore", received, "--out", restored)
+        self.assertEqual(self.raw.read_bytes(), (restored / self.raw.relative_to(self.src)).read_bytes())
 
     def test_reproducible_without_git_or_unlisted_files_and_sync_is_explicit(self):
         base = self.home / "base"
