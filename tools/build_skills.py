@@ -34,6 +34,7 @@ INTERNAL = (
     "scripts/fact_review.py",
     "scripts/intake.py",
     "scripts/page_index.py",
+    "scripts/rework_lint.py",
     "scripts/review_checks.py",
     "scripts/review_focus.py",
     "scripts/review_queue.py",
