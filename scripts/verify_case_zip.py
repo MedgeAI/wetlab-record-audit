@@ -31,7 +31,8 @@ def verify(archive, originals=None, *, ai_only=False, review=None, context=None)
             require(not name.lower().endswith(".zip"), f"发现嵌套 ZIP {name}")
         files = {name for name in names if not name.endswith("/")}
         metas = [name for name in files if PurePosixPath(name).name == "meta.json"]
-        require(len(metas) == 1, "单例包应只有一份 meta.json")
+        require(metas, "单例包应只有一份 meta.json，未找到。核对选中的是单例 ZIP 及其实际目录。")
+        require(len(metas) == 1, "单例包应只有一份 meta.json，发现多份。核对是否误选整批交接。")
         base = PurePosixPath(metas[0]).parent
         require(all(PurePosixPath(p).is_relative_to(base) for p in files),
                 "实验目录之外存在文件")
@@ -68,6 +69,7 @@ def verify(archive, originals=None, *, ai_only=False, review=None, context=None)
                             f"附件与原件不同 {relative}")
                     matched += 1
         result = {"记录编号": record["record_id"], "步骤数": len(steps), "包内附件数": len(files)-1,
+                "清单路径": metas[0],
                 "附件引用数": count, "被引用文件数": len(references), "逐字节核对原件数": matched}
         archived = {str(PurePosixPath(p).relative_to(base)) for p in files - set(metas)}
         result["未引用附件"] = sorted(archived - references)
