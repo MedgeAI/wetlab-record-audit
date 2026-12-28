@@ -7,11 +7,13 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 if __package__:
+    from . import review_focus
     from .record_format import parse, pending_admin, require, text, portable
     from .review_sheet import blank, reconcile, template
     from .start import digest, encode
     from .verify_case_zip import verify
 else:
+    import review_focus
     from record_format import parse, pending_admin, require, text, portable
     from review_sheet import blank, reconcile, template
     from start import digest, encode
@@ -92,6 +94,9 @@ def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, 
               "feedback_sha256": sheet["feedback_sha256"], "submitted": False,
               "checks": checks, "fields": len(sheet["decisions"]), "source_requests": requests,
               "notice": "本地复核，原件归属、完整性和独立性须据实判定。未放行、未提交。"}
+    focus = review_focus.build(sheet, checks)
+    if focus:
+        result["review_focus"] = focus
     if handoff is not None:
         result["handoff"] = bind_handoff(ledger, raw, context, sheet)
     if intake:

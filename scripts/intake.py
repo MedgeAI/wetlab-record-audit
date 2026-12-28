@@ -2,17 +2,16 @@
 import argparse
 from collections import defaultdict
 import json
-import re
 from pathlib import Path
 import zlib
 from zipfile import BadZipFile
 
 if __package__:
-    from . import strict_qc
+    from . import review_focus, strict_qc
     from .start import encode, regular
     from .record_format import require
 else:
-    import strict_qc
+    import review_focus, strict_qc
     from start import encode, regular
     from record_format import require
 
@@ -24,17 +23,31 @@ def reading_order(item, result, sheet):
         if not key.startswith("feedback:"):
             continue
         prompt = row["prompt"]
-        if re.search("流程门槛|完整实验|实质步骤|碎片化|拆题|拆单|独立闭环|合并交付", prompt["quote"]):
+        if review_focus.scope_question(prompt["quote"]):
             requirements.append(key)
     item["scope_feedback"] = requirements
+    focus = result.get("review_focus", [])
+    if focus:
+        item["review_focus"] = focus
+        if focus[0]["code"] == "specialist":
+            item["scope_feedback"] = []
+        start_at = review_focus.first_read(focus)
+        if start_at:
+            return start_at
     if item["source_requests"]:
         return "evidence_review"
     if requirements:
         return "scope_review"
     if item["feedback_sha256"] is not None or item["known_gaps"]:
         return "explicit_review"
+    if any(f["code"] == "primary_source" for f in focus):
+        return "evidence_review"
     if any(h["code"] in ("batch_boundary", "shared_scope", "outcome_only") for h in item["hints"]):
         return "scope_review"
+    if any(f["code"] == "transcription" for f in focus):
+        return "evidence_review"
+    if any(f["code"] == "missing_result" for f in focus):
+        return "body_review"
     return result.get("bio_profile", {}).get("priority", "standard_review")
 
 
