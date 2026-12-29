@@ -91,7 +91,7 @@ def inventory(names):
     metas = [n for n in names if PurePosixPath(n).name == "meta.json"]
     require(len(metas) <= 1, "找到多个 meta.json，请将输入路径指向当前记录所在目录")
     prefix = metas[0][:-len("meta.json")] if metas else ""
-    require(all(p.startswith(prefix) for p in names), "单例目录外还有文件，先确认收件范围")
+    require(all(p.startswith(prefix) for p in names), "单例目录外还有文件，先确认本次交接范围")
     return {n[len(prefix):]: n for n in sorted(names)}
 
 
@@ -156,7 +156,7 @@ def build(archive, record, names, reader, selected):
     with archive.open("rb") as src:
         return {"status": "schema_ready", "record_id": record["record_id"], "file": archive.name,
                 "sha256": digest(src), "attachments": index, "steps": len(record["steps"]),
-                "notice": "仅结构与附件回读完成，尚未严格质检或提交。"}
+                "notice": "仅结构与附件回读完成，尚未完成完整性核查。"}
 
 
 def reuse(source, archive, record, names, reader, selected):
