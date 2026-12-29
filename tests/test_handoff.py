@@ -35,8 +35,9 @@ class HandoffTests(PackageFixture):
         archive, handoff = self.with_gaps("  查第 2 行  \n\n查第 2 行\n核样条编号\n")
         ledger = json.loads(handoff.read_bytes())
         self.assertEqual(ledger["known_gaps"], ["查第 2 行", "核样条编号"])
-        self.assertEqual((ledger["status"], ledger["strict_qc"], ledger["submitted"]),
-                         ("schema_ready", "not_run", False))
+        self.assertEqual(ledger["status"], "schema_ready")
+        self.assertNotIn("strict_qc", ledger)
+        self.assertNotIn("submitted", ledger)
         self.assertEqual(archive.read_bytes(), before)
         result, sheet = strict_qc.inspect(archive, handoff=handoff)
         self.assertFalse(result["submitted"])

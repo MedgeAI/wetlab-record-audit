@@ -40,7 +40,7 @@ def verify(archive, originals=None, *, ai_only=False, review=None, context=None)
         if context is None:
             require(package.testzip() is None, "ZIP CRC 校验失败")
         record = parse(package.read(metas[0]))
-        validate(record, allow_private=ai_only)
+        validate(record, allow_reserved=ai_only)
         design, steps = record["design"], record["steps"]
         references = set()
         count = 0

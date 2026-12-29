@@ -10,9 +10,9 @@ from pathlib import Path, PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
 if __package__:
-    from .record_format import parse, pending_admin
+    from .record_format import parse, pending_fields
 else:
-    from record_format import parse, pending_admin
+    from record_format import parse, pending_fields
 
 
 class NotLinked(ValueError):
@@ -135,7 +135,7 @@ def check(archive, receipt, report, manifest, events):
             raise Unconfirmed("需要恰含一份正文的单例 ZIP")
         meta = parse(package.read(names[0]))
     record = require(meta, "record_id")
-    if pending_admin(meta):
+    if pending_fields(meta) or meta.get("provider") == "待接收方补录":
         raise Unconfirmed("交接包待收件方补录管理信息，请使用对应的正式版本核对回执")
     if record not in (receipt["case"], "ISOPLEX_" + receipt["case"]):
         raise NotLinked("正文与签收编号不一致")

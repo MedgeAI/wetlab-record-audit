@@ -1,5 +1,6 @@
 """Exercise supplier-facing commands and verify the legacy 1.0 receiver independently."""
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import shutil
@@ -32,7 +33,7 @@ class SupplierCompatibilityTests(PackageFixture):
         result = json.loads(run.stdout)
         if code == 2:
             self.assertEqual(result["status"], "input_error")
-        self.assertNotRegex(json.dumps(result, ensure_ascii=False), r"record_id|provider|pending_admin|TMP-|编号")
+        self.assertNotRegex(json.dumps(result, ensure_ascii=False), r"record_id|provider|pending_fields|TMP-|编号")
         return result
 
     def pack(self, source, code=0):
@@ -103,6 +104,28 @@ class SupplierCompatibilityTests(PackageFixture):
         self.assertEqual((flagged["status"], flagged["items"], flagged["flagged"]),
                          ("lint_notes", 2, 1))
         self.assertTrue(any("待补.txt" in note for row in flagged["results"] for note in row["notes"]))
+
+    def test_nested_zip_members_can_be_staged_outside_originals(self):
+        raw = self.home / "本批原件"
+        (raw / "导出").mkdir(parents=True)
+        (raw / "实验记录.txt").write_text("记录\n", encoding="utf-8")
+        with ZipFile(raw / "导出/原始导出.zip", "w") as z:
+            z.writestr("读数.csv", "well,od\nA1,1.2\n")
+        view = self.home / "整理视图"
+        (view / "导出/原始导出.zip").mkdir(parents=True)
+        (view / "导出/原始导出.zip/读数.csv").write_bytes(b"well,od\nA1,1.2\n")
+        meta = record(3)
+        meta.update(title="读数记录 R", objective="读取导出记录。", conclusion="导出表记录 A1 读数。")
+        for i, step in enumerate(meta["steps"], 1):
+            step.update(procedure=f"第 {i} 次读取导出读数", result=f"导出表记录读数 {i}",
+                        attachments=[{"path": "导出/原始导出.zip/读数.csv", "description": f"读数表第 {i} 行"}])
+        self.form.write_text(json.dumps(meta), encoding="utf-8")
+        self.cli("start.py", view, "--meta", self.form, "--out", self.ready)
+        self.cli("finish.py", "pack", raw, self.work, "--out", self.batch)
+        with ZipFile(self.batch) as z:
+            self.assertIn("原件/导出/原始导出.zip", z.namelist())
+            with ZipFile(BytesIO(z.read("已整理/DEMO_1/DEMO_1.zip"))) as inner:
+                self.assertIn("DEMO_1/tables/source_001.csv", inner.namelist())
 
     def test_pending_accepts_located_facts_and_rejects_broken_sources(self):
         folder = self.work / "待补/宽度记录"

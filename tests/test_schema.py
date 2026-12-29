@@ -57,7 +57,7 @@ class SchemaTests(PackageFixture):
         body.update({k: v for k, v in record().items() if k not in ("record_id", "provider")})
         archive = self.package(body)
         ledger = json.loads((archive.parent / "handoff.json").read_bytes())
-        self.assertEqual(ledger["pending_admin"], ["record_id", "provider"])
+        self.assertEqual(ledger["pending_fields"], ["record_id", "provider"])
         self.assertNotIn("known_gaps", ledger)
         self.assertEqual(archive.stem, draft_info["record_id"])
         self.assertEqual(start.prepare(archive, self.home / "retry")["sha256"], ledger["sha256"])
@@ -69,7 +69,7 @@ class SchemaTests(PackageFixture):
         before = original.read_bytes()
         preview = start.prepare(self.src, None, preview=True)
         built = start.prepare(self.src, self.home / "out")
-        self.assertEqual(built["pending_admin"], ["record_id", "provider"])
+        self.assertEqual(built["pending_fields"], ["record_id", "provider"])
         self.assertEqual(preview["record_id"], built["record_id"])
         self.assertEqual(before, original.read_bytes())
         for field in ("conclusion", "objective"):
@@ -83,7 +83,7 @@ class SchemaTests(PackageFixture):
         (self.src / "meta.json").write_bytes(start.encode(record()))
         archive = self.package(dict(record(), provider=None, record_id=""))
         self.assertEqual(archive.stem, "DEMO_1")
-        self.assertNotIn("pending_admin", json.loads((archive.parent / "handoff.json").read_bytes()))
+        self.assertNotIn("pending_fields", json.loads((archive.parent / "handoff.json").read_bytes()))
         with ZipFile(archive) as z:
             self.assertEqual(json.loads(z.read("DEMO_1/meta.json"))["provider"], "示例组")
 
@@ -110,8 +110,9 @@ class SchemaTests(PackageFixture):
         original = self.raw.read_bytes()
         archive = self.package(record())
         ledger = json.loads((archive.parent / "handoff.json").read_bytes())
-        self.assertEqual((ledger["status"], ledger["strict_qc"], ledger["submitted"]),
-                         ("schema_ready", "not_run", False))
+        self.assertEqual(ledger["status"], "schema_ready")
+        self.assertNotIn("strict_qc", ledger)
+        self.assertNotIn("submitted", ledger)
         self.assertNotIn("score", ledger)
         self.assertEqual(ledger["sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
         with ZipFile(archive) as z:

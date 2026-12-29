@@ -100,8 +100,9 @@ class DistributionTests(PackageFixture):
         from tools.build_skills import check_public_text
         check_public_text({"SKILL.md": "按原件核对实际过程和结果。".encode()})
         for note in ("wetlab-record-audit", "references/boundaries.md", "一个包可有多项独立实验",
-                     "可拆成多份记录", "同包另一个问题", "收件方", "内部编号", "返修回执",
-                     "AI 质检", "审核底稿"):
+                     "可拆成多份记录", "同包另一个问题", "收件方", "接收方", "内部编号", "返修回执",
+                     "AI 质检", "审核底稿", "评分", "内部信息", "内部字段", "内部对照",
+                     "pending_admin", "strict_qc", "待接收方补录"):
             with self.subTest(note=note), self.assertRaises(ValueError):
                 check_public_text({"scripts/start.py": note.encode()})
 

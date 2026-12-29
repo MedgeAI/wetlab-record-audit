@@ -11,10 +11,10 @@ from zipfile import BadZipFile, ZipFile
 
 if __package__:
     from . import start
-    from .record_format import FIELDS, PLACEHOLDERS, delivery_fields, pending_admin
+    from .record_format import FIELDS, PLACEHOLDERS, delivery_fields, pending_fields
 else:
     import start
-    from record_format import FIELDS, PLACEHOLDERS, delivery_fields, pending_admin
+    from record_format import FIELDS, PLACEHOLDERS, delivery_fields, pending_fields
 
 parse, require, text = start.parse, start.require, start.text
 INDEX = "交接索引.json"
@@ -73,7 +73,7 @@ def add_ready(folder, payload, bundle, index, locations, known, skip):
         with read(names.pop("meta.json")) as f:
             form = parse(f.read())
         start.validate(form)
-        require(form["record_id"] == code and ledger.get("pending_admin", []) == pending_admin(form)
+        require(form["record_id"] == code and ledger.get("pending_fields", []) == pending_fields(form)
                 and ledger.get("steps") == len(form["steps"]), "清单与正文不一致")
         rows = ledger.get("attachments")
         require(isinstance(rows, list) and len(rows) == len(names) and names, "附件数与清单不符")
@@ -109,7 +109,7 @@ def add_draft(folder, payload, bundle, index, notes, known, originals):
     require(isinstance(form, dict), "草稿应为 JSON 对象")
     note_bytes = (folder / "待补.txt").read_bytes()
     template = draft_row(raw, note_bytes)
-    delivery_fields.require_public(form)
+    delivery_fields.require_clean(form)
     if not text(form.get("record_id")) or not text(form.get("provider")):
         # Supplement the serialized copy only. Leave editable drafts and existing values intact.
         start.complete_defaults(form, None, folder.parent)
@@ -165,7 +165,7 @@ def stamp(path):
 # The single-case Schema 1.0 contract is unchanged. Only the batch index gets the
 # supplementary count; a verified ZIP alone says nothing about experimental scope.
 COVERAGE_RULE = "handoff-coverage-1"
-# Accept previous review sheets. Always label the corresponding material consistently in new indexes.
+# Label corresponding materials consistently in new indexes.
 RELATED_ROLES = ("相关材料", "另项")
 
 
@@ -235,7 +235,7 @@ def concrete(value):
 
 
 def coverage(records, report, drafts):
-    """Recompute every machine-checkable condition from the frozen package, not a submitted total."""
+    """Recompute every machine-checkable condition from the frozen package, not a supplied total."""
     supplied = report is not None
     if supplied:
         require(isinstance(report, dict) and set(report) == {"rule", "records", "drafts"}
@@ -443,7 +443,7 @@ def lint(work):
 
 
 def pack(source, work, out, *, exclude=None, review_file=None):
-    """Source is the explicitly selected, authorized original set, not the workspace."""
+    """Source is the explicitly selected original set, not the workspace."""
     check_output(out, source, work)
     require(out.suffix.lower() == ".zip", "请使用 ZIP 输出文件")
     start.regular(work)
@@ -502,7 +502,7 @@ def pack(source, work, out, *, exclude=None, review_file=None):
             missing = [r["title"] + "\n" + r["basis"] for r in assessment["records"]
                        if r["state"] == "missing"]
             if review_file is None:
-                missing.extend(notes)  # Legacy layout when no review was requested.
+                missing.extend(notes)  # Without a review file, draft notes are supplementary.
             else:
                 other = []
                 for note, row in zip(notes, assessment["drafts"]):
@@ -596,7 +596,7 @@ def restore(folder, out):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     modes = cli.add_subparsers(dest="mode", required=True)
-    create = modes.add_parser("pack", help="打包本次授权的原件、成品与待补稿")
+    create = modes.add_parser("pack", help="打包本次选定的原件、成品与待补稿")
     create.add_argument("source", type=Path, help="仅含本次可交接资料的目录，或单个文件")
     create.add_argument("work", type=Path, help="内含已整理或待补子目录")
     create.add_argument("--exclude", type=Path, help="逐文件排除理由 JSON，留在本地")

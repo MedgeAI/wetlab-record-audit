@@ -35,9 +35,9 @@ class CompleteAdminTests(PackageFixture):
         new, handoff = out / "REAL1.zip", out / "handoff.json"
         info = json.loads(handoff.read_bytes())
         self.assertEqual((archive.read_bytes(), ledger.read_bytes()), before)
-        self.assertNotIn("pending_admin", info)
+        self.assertNotIn("pending_fields", info)
         self.assertEqual(info["completed_from"], {
-            "record_id": prior["record_id"], "pending_admin": ["record_id", "provider"],
+            "record_id": prior["record_id"], "pending_fields": ["record_id", "provider"],
             "zip_sha256": prior["sha256"], "handoff_sha256": hashlib.sha256(before[1]).hexdigest()})
         for key in ("attachments", "excluded", "known_gaps"):
             self.assertEqual(info[key], prior[key])
@@ -74,14 +74,14 @@ class CompleteAdminTests(PackageFixture):
         with self.assertRaises(ValueError):
             complete(archive, archive.parent, record_id="REAL1", provider="示例组")
         for code, name in (("REAL1", None), (None, "组名"), ("../A", "组名"), ("CON", "组名"),
-                           ("TMP-0123456789ABCDEF", "组名"), ("REAL1", " 待接收方补录 ")):
+                           ("TMP-0123456789ABCDEF", "组名"), ("REAL1", " 待补充 ")):
             with self.subTest(code=code, name=name), self.assertRaises(ValueError):
                 complete(archive, out, record_id=code, provider=name)
             self.assertFalse(out.exists())
         ledger = archive.with_name("handoff.json")
         data = json.loads(ledger.read_bytes())
         item, = data["attachments"]
-        for edit in (dict(sha256="0" * 64), dict(pending_admin=[]),
+        for edit in (dict(sha256="0" * 64), dict(pending_fields=[]),
                      dict(attachments=[dict(item, sha256="0" * 64)]),
                      dict(attachments=[dict(item, source="../other")])):
             ledger.write_bytes(start.encode(dict(data, **edit)))

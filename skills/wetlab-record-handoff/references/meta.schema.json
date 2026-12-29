@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "湿实验记录 1.0 交接结构",
-  "description": "静态字段检查。连续步号、占位话、内部信息、附件实存与实际交接路径由 start.py 另核。",
+  "description": "静态字段检查。连续步号、占位话、保留字段、附件实存与实际交接路径由 start.py 另核。",
   "type": "object",
   "required": [
     "schema_version",

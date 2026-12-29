@@ -9,10 +9,10 @@ from zipfile import BadZipFile
 
 if __package__:
     from . import start, strict_qc
-    from .record_format import parse, pending_admin, portable, require, text, validate
+    from .record_format import parse, pending_fields, portable, require, text, validate
 else:
     import start, strict_qc
-    from record_format import parse, pending_admin, portable, require, text, validate
+    from record_format import parse, pending_fields, portable, require, text, validate
 
 
 def complete(archive, out, *, record_id=None, provider=None):
@@ -35,9 +35,9 @@ def complete(archive, out, *, record_id=None, provider=None):
         with reader(names.pop("meta.json")) as stream:
             original = parse(stream.read())
         validate(original)
-        pending = pending_admin(original)
+        pending = strict_qc.missing_metadata(original)
         require(pending, "本包没有待补录的管理字段")
-        require(ledger.get("pending_admin") == pending, "交接清单与正文待补字段不一致")
+        require(strict_qc.ledger_pending(ledger) == pending, "交接清单与正文待补字段不一致")
         form = original.copy()
         for field, value in (("record_id", record_id), ("provider", provider)):
             if field in pending:
@@ -46,7 +46,7 @@ def complete(archive, out, *, record_id=None, provider=None):
             else:
                 require(value is None or value == original[field], "不能更换已有 " + field)
         validate(form)
-        require(not pending_admin(form), "请提供正式编号和真实供方")
+        require(not strict_qc.missing_metadata(form), "请提供正式编号和真实供方")
         code = form["record_id"]
         portable(code)
         require(re.fullmatch(r"[a-zA-Z0-9_-]+", code), "记录编号应可直接用作单例文件名")
@@ -63,7 +63,7 @@ def complete(archive, out, *, record_id=None, provider=None):
             bound = strict_qc.bind_handoff(ledger, raw, {"meta": original, "members": members})
             info.update(mode="schema", strict_qc="not_run", submitted=False,
                         attachments=ledger["attachments"], excluded=ledger.get("excluded", {}),
-                        completed_from={"record_id": original["record_id"], "pending_admin": pending,
+                        completed_from={"record_id": original["record_id"], "pending_fields": pending,
                                         "zip_sha256": ledger["sha256"], "handoff_sha256": bound["sha256"]})
             if "known_gaps" in ledger:
                 info["known_gaps"] = ledger["known_gaps"]
