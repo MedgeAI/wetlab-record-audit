@@ -23,7 +23,7 @@ python tools/build_skills.py --out "../交付"
 
 输出两个同名目录与两个 ZIP。将所需目录放进技能目录，或将相应 ZIP 发给使用者解压安装。只给供方分发 `wetlab-record-handoff.zip`。内部包也含标准化能力，能独立处理散件。仓库根目录原有 CLI 路径保持可用。
 
-- 供方用 `scripts/start.py` 逐份整理，再用 `scripts/finish.py review` 逐份核对范围，最后用 `scripts/finish.py pack --review 核查稿路径` 把本批获准交接的原件、成品与待补稿封装为 `交接.zip`。接收方解压后先用 `scripts/finish.py restore` 验证并恢复原文件。[交接说明](references/schema.md)
+- 供方用 `scripts/start.py` 逐份整理，再用 `scripts/finish.py review` 逐份核对范围，最后用 `scripts/finish.py pack --review 核查稿路径` 把本批获准交接的原件、成品与待补稿封装为 `交接.zip`。接收方解压后先用 `scripts/restore.py` 验证并恢复原文件。[交接说明](references/schema.md)
 - 收件方先按[原件与历史清点](references/boundaries.md)独立判断可成立的实验数和已覆盖范围。外层索引的 `coverage` 仅为供方核查意见。旧包无此项仍可读。不能按包数、章节、信号或行数推算独立实验数。
 - 收件方用 `scripts/intake.py` 读一个或多个单例包，各自放在同版清单旁。可选 `--compare-pages` 需要 PyMuPDF。[收件初查](references/intake.md)
 - 预警只影响核查顺序。查看 `review_focus` 定位反馈和原件，先核一手来源、整批范围和图表归属，再补有据的正文缺项。每份送审包由未制稿的复核人独立裁决。[严检与反馈](references/strict-qc.md#先核哪一处)

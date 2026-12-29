@@ -8,7 +8,7 @@ import subprocess
 import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from scripts import finish, verify_case_zip
+from scripts import finish, restore, verify_case_zip
 from tests.test_schema import PackageFixture, record
 
 
@@ -45,7 +45,7 @@ class SupplierCompatibilityTests(PackageFixture):
         received, restored = self.home / "收件", self.home / "还原"
         with ZipFile(self.batch) as z:
             z.extractall(received)
-        self.assertEqual(finish.restore(received, restored)["status"], "restored")
+        self.assertEqual(restore.restore(received, restored)["status"], "restored")
         return received, restored
 
     def test_draft_preview_and_ready_need_no_admin_input(self):

@@ -55,7 +55,7 @@ def save(bundle, index, path, source):
 
 
 def add_ready(folder, payload, bundle, index, locations, known, skip):
-    """Verify the actual archive before reusing its bytes to restore originals."""
+    """Verify the actual archive before reusing its bytes."""
     require("handoff.json" in payload, "缺已整理记录清单 " + folder.name)
     raw = (folder / "handoff.json").read_bytes()
     ledger = parse(raw)
@@ -555,43 +555,6 @@ def pack(source, work, out, *, exclude=None, review_file=None):
             "notice": "完整性按本批原件核对。已整理数只表示文件结构完成。"}
 
 
-def restore(folder, out):
-    """Verify an extracted transfer; recover originals without trusting stored paths."""
-    check_output(out, folder)
-    files = set(start.files(folder))
-    require(INDEX in files, "缺交接索引")
-    index = parse((folder / INDEX).read_bytes())
-    require(index.get("version") == 1 and isinstance(index.get("files"), dict), "交接索引格式异常")
-    checksum = index.pop("index_sha256", None)
-    require(checksum == hashlib.sha256(start.encode(index)).hexdigest(), "交接索引发生变化")
-    require(files == set(index["files"]) | {INDEX}, "解压文件与交接索引不一致")
-    check_paths(files)
-    for path, sha in index["files"].items():
-        with (folder / path).open("rb") as f:
-            require(start.digest(f) == sha, "交接文件摘要不符 " + path)
-    rows = index["originals"]
-    require(isinstance(rows, list) and rows, "没有原件目录")
-    check_paths(row["path"] for row in rows)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
-        stage = Path(tmp) / "originals"
-        for row in rows:
-            name, source = row["path"], row["file"]
-            require(source in index["files"], "原件位置未登记")
-            target = stage / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("xb") as dst:
-                if "member" in row:
-                    with ZipFile(folder / source) as z, z.open(row["member"]) as src:
-                        sha = start.digest(src, dst)
-                else:
-                    with (folder / source).open("rb") as src:
-                        sha = start.digest(src, dst)
-            require(sha == row["sha256"] and target.stat().st_size == row["size"], "原件还原失败 " + name)
-        require(not out.exists() and not out.is_symlink(), "不能覆盖已有还原目录")
-        stage.rename(out)
-    return {"status": "restored", "originals": len(rows), "folder": str(out)}
-
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
@@ -603,11 +566,9 @@ def main():
     create.add_argument("--review", type=Path, help="本批完整性核对稿。无核对稿时不判定完整性")
     inspect = modes.add_parser("review", help="从同版记录生成完整性核对稿")
     inspect.add_argument("work", type=Path)
-    recover = modes.add_parser("restore", help="核对解压后的交接目录并还原原件")
-    recover.add_argument("folder", type=Path)
     lint_cmd = modes.add_parser("lint", help="交付前轻量自检：只提示最低完整标准相关问题，不改文件")
     lint_cmd.add_argument("work", type=Path)
-    for op in (create, recover, inspect):
+    for op in (create, inspect):
         op.add_argument("--out", type=Path, required=True)
     args = cli.parse_args()
     try:
@@ -615,10 +576,8 @@ def main():
             result = pack(args.source, args.work, args.out, exclude=args.exclude, review_file=args.review)
         elif args.mode == "review":
             result = review(args.work, args.out)
-        elif args.mode == "lint":
-            result = lint(args.work)
         else:
-            result = restore(args.folder, args.out)
+            result = lint(args.work)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
         detail = str(exc)
         if "编号重复" in detail:

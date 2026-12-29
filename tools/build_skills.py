@@ -38,6 +38,7 @@ INTERNAL = (
     "scripts/review_checks.py",
     "scripts/review_focus.py",
     "scripts/review_queue.py",
+    "scripts/restore.py",
     "scripts/review_sheet.py",
     "scripts/strict_qc.py",
     "scripts/verify_case_zip.py",

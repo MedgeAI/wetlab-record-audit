@@ -64,7 +64,7 @@ class DistributionTests(PackageFixture):
         received, restored = self.home / "received", self.home / "restored"
         with ZipFile(batch) as z:
             z.extractall(received)
-        self.cli(self.home / AUDIT / AUDIT, "scripts/finish.py", "restore", received, "--out", restored)
+        self.cli(self.home / AUDIT / AUDIT, "scripts/restore.py", received, "--out", restored)
         self.assertEqual(self.raw.read_bytes(), (restored / self.raw.relative_to(self.src)).read_bytes())
 
     def test_reproducible_without_git_or_unlisted_files_and_sync_is_explicit(self):
