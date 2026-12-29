@@ -79,7 +79,7 @@ python scripts/strict_qc.py "../候验.zip" --review "../复核/初查/review.js
 | 退出码 | 状态及下一步 |
 | --- | --- |
 | 3 | `needs_review` 或 `needs_evidence_review`。尚未完成独立核实，分数为空。后者提示先核本例索要的原始凭证。 |
-| 3 | `needs_admin`。内容已核对，接收方按 `pending_admin` [补录管理信息](intake.md#补录管理信息)，再用新包复核。无需向供方追要登记表。 |
+| 3 | `needs_admin`。内容已核对，接收方按 `pending_fields` [补录管理信息](intake.md#补录管理信息)，再用新包复核。无需向供方追要登记表。 |
 | 1 | `hold`。核查 `issues`，包括步骤不足、仍有待核、证据冲突或分数不足。 |
 | 2 | `check_error`。输入、结构、明确的附件数值冲突或底稿匹配问题，按提示回原件修正。 |
 | 0 | `review_complete`。同版底稿复算满足本地门槛，至少 3 个有效步骤、字段分至少 80、无未决项。 |

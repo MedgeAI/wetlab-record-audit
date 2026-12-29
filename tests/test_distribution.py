@@ -64,7 +64,7 @@ class DistributionTests(PackageFixture):
         received, restored = self.home / "received", self.home / "restored"
         with ZipFile(batch) as z:
             z.extractall(received)
-        self.cli(self.home / AUDIT / AUDIT, "scripts/finish.py", "restore", received, "--out", restored)
+        self.cli(self.home / AUDIT / AUDIT, "scripts/restore.py", received, "--out", restored)
         self.assertEqual(self.raw.read_bytes(), (restored / self.raw.relative_to(self.src)).read_bytes())
 
     def test_reproducible_without_git_or_unlisted_files_and_sync_is_explicit(self):
@@ -100,7 +100,9 @@ class DistributionTests(PackageFixture):
         from tools.build_skills import check_public_text
         check_public_text({"SKILL.md": "按原件核对实际过程和结果。".encode()})
         for note in ("wetlab-record-audit", "references/boundaries.md", "一个包可有多项独立实验",
-                     "可拆成多份记录", "同包另一个问题"):
+                     "可拆成多份记录", "同包另一个问题", "收件方", "接收方", "内部编号", "返修回执",
+                     "AI 质检", "审核底稿", "评分", "内部信息", "内部字段", "内部对照",
+                     "pending_admin", "strict_qc", "待接收方补录"):
             with self.subTest(note=note), self.assertRaises(ValueError):
                 check_public_text({"scripts/start.py": note.encode()})
 

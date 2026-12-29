@@ -61,8 +61,8 @@ class IntakeTests(PackageFixture):
         two = self.package(record(3), "formal")
         batch = intake.run([one, two], self.home / "queue")
         pending, known = batch["items"]
-        self.assertEqual(pending["pending_admin"], ["record_id", "provider"])
-        self.assertNotIn("pending_admin", known)
+        self.assertEqual(pending["pending_fields"], ["record_id", "provider"])
+        self.assertNotIn("pending_fields", known)
         self.assertEqual(pending["known_gaps"], 0)
         self.assertEqual(pending["source_requests"], [])
         self.assertEqual(pending["status"], "needs_review")

@@ -1,4 +1,4 @@
-"""Small, advisory checks for existing records. Never supplies facts or changes grades."""
+"""Small, advisory checks for existing records. Never supplies facts or changes records."""
 import io
 import re
 import zlib

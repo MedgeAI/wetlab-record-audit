@@ -1,4 +1,4 @@
-"""The shared 1.0 field contract. No scoring, file parsers or network dependencies."""
+"""The shared 1.0 field contract. No file parsers or network dependencies."""
 import json
 import re
 import stat
@@ -10,13 +10,13 @@ else:
 
 FIELDS = ("purpose", "procedure", "result", "analysis", "next_action", "next_reason")
 LISTS = ("equipment", "materials", "consumables")
-PENDING_PROVIDER = "待接收方补录"
+PENDING_PROVIDER = "待补充"
 PLACEHOLDERS = {"原记录未记载", "未记载", "未记录", "无记录", "无", "不适用",
                 "N/A", "NA", "n/a", "na", "-", "—"}
 
 
-def pending_admin(record):
-    """Only the reserved handoff values are provisional, even without the ledger."""
+def pending_fields(record):
+    """Return provisional metadata fields that still need a real value."""
     missing = []
     code = record.get("record_id")
     if isinstance(code, str) and re.fullmatch(r"TMP-[A-Fa-f0-9]{16}", code):
@@ -69,11 +69,11 @@ def keys(obj, allowed, label, extensions=True):
                 label + " 未定义字段 " + key)
 
 
-def validate(record, *, allow_private=False):
+def validate(record, *, allow_reserved=False):
     """Validate field types and structure before resolving attachment paths."""
     keys(record, draft().keys(), "正文")
-    if not allow_private:
-        delivery_fields.require_public(record)
+    if not allow_reserved:
+        delivery_fields.require_clean(record)
     require(record.get("schema_version") == "1.0", "版本与 1.0 规范不符")
     for field in ("record_id", "provider", "title", "objective", "conclusion"):
         require(text(record.get(field)), "缺少 " + field)

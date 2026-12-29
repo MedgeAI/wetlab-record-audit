@@ -1,5 +1,6 @@
 """Exercise supplier-facing commands and verify the legacy 1.0 receiver independently."""
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import shutil
@@ -7,7 +8,7 @@ import subprocess
 import sys
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from scripts import finish, verify_case_zip
+from scripts import finish, restore, verify_case_zip
 from tests.test_schema import PackageFixture, record
 
 
@@ -32,7 +33,7 @@ class SupplierCompatibilityTests(PackageFixture):
         result = json.loads(run.stdout)
         if code == 2:
             self.assertEqual(result["status"], "input_error")
-        self.assertNotRegex(json.dumps(result, ensure_ascii=False), r"record_id|provider|pending_admin|TMP-|编号")
+        self.assertNotRegex(json.dumps(result, ensure_ascii=False), r"record_id|provider|pending_fields|TMP-|编号")
         return result
 
     def pack(self, source, code=0):
@@ -44,7 +45,7 @@ class SupplierCompatibilityTests(PackageFixture):
         received, restored = self.home / "收件", self.home / "还原"
         with ZipFile(self.batch) as z:
             z.extractall(received)
-        self.assertEqual(finish.restore(received, restored)["status"], "restored")
+        self.assertEqual(restore.restore(received, restored)["status"], "restored")
         return received, restored
 
     def test_draft_preview_and_ready_need_no_admin_input(self):
@@ -73,6 +74,58 @@ class SupplierCompatibilityTests(PackageFixture):
             self.assertEqual(body["record_id"], package.stem)
             self.assertTrue(body["provider"].strip())
             self.assertEqual(body["conclusion"], form["conclusion"])
+
+    def test_lint_is_lightweight_advisory_and_flags_only_floor_notes(self):
+        meta = record(3)
+        meta["title"] = "宽度记录 R"
+        for i, step in enumerate(meta["steps"], 1):
+            step["procedure"] = f"第 {i} 次读取标尺并记录宽度"
+        self.form.write_text(json.dumps(meta), encoding="utf-8")
+        self.cli("start.py", self.src, "--meta", self.form, "--out", self.ready)
+        clean = self.cli("finish.py", "lint", self.work)
+        self.assertEqual((clean["status"], clean["items"], clean["flagged"]), ("lint_ok", 1, 0))
+        folder = self.work / "待补/宽度记录"
+        folder.mkdir(parents=True)
+        draft = body_only()
+        draft["steps"] = []
+        draft["title"] = "宽度记录草稿"
+        draft["objective"] = "核对宽度。"
+        draft["conclusion"] = "首行列出 1 mm。"
+        draft["design"]["summary"] = "逐行读数。"
+        draft["design"]["attachments"] = [
+            {"path": self.raw.relative_to(self.src).as_posix(), "description": "宽度记录首行读数"}]
+        (folder / "meta.draft.json").write_text(json.dumps(draft), encoding="utf-8")
+        (folder / "待补.txt").write_text("缺样品登记表，无法核对归属。", encoding="utf-8")
+        with_draft = self.cli("finish.py", "lint", self.work)
+        self.assertEqual((with_draft["status"], with_draft["items"], with_draft["flagged"]),
+                         ("lint_ok", 2, 0))
+        (folder / "待补.txt").write_text("待核", encoding="utf-8")
+        flagged = self.cli("finish.py", "lint", self.work)
+        self.assertEqual((flagged["status"], flagged["items"], flagged["flagged"]),
+                         ("lint_notes", 2, 1))
+        self.assertTrue(any("待补.txt" in note for row in flagged["results"] for note in row["notes"]))
+
+    def test_nested_zip_members_can_be_staged_outside_originals(self):
+        raw = self.home / "本批原件"
+        (raw / "导出").mkdir(parents=True)
+        (raw / "实验记录.txt").write_text("记录\n", encoding="utf-8")
+        with ZipFile(raw / "导出/原始导出.zip", "w") as z:
+            z.writestr("读数.csv", "well,od\nA1,1.2\n")
+        view = self.home / "整理视图"
+        (view / "导出/原始导出.zip").mkdir(parents=True)
+        (view / "导出/原始导出.zip/读数.csv").write_bytes(b"well,od\nA1,1.2\n")
+        meta = record(3)
+        meta.update(title="读数记录 R", objective="读取导出记录。", conclusion="导出表记录 A1 读数。")
+        for i, step in enumerate(meta["steps"], 1):
+            step.update(procedure=f"第 {i} 次读取导出读数", result=f"导出表记录读数 {i}",
+                        attachments=[{"path": "导出/原始导出.zip/读数.csv", "description": f"读数表第 {i} 行"}])
+        self.form.write_text(json.dumps(meta), encoding="utf-8")
+        self.cli("start.py", view, "--meta", self.form, "--out", self.ready)
+        self.cli("finish.py", "pack", raw, self.work, "--out", self.batch)
+        with ZipFile(self.batch) as z:
+            self.assertIn("原件/导出/原始导出.zip", z.namelist())
+            with ZipFile(BytesIO(z.read("已整理/DEMO_1/DEMO_1.zip"))) as inner:
+                self.assertIn("DEMO_1/tables/source_001.csv", inner.namelist())
 
     def test_pending_accepts_located_facts_and_rejects_broken_sources(self):
         folder = self.work / "待补/宽度记录"

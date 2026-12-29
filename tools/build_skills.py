@@ -38,6 +38,7 @@ INTERNAL = (
     "scripts/review_checks.py",
     "scripts/review_focus.py",
     "scripts/review_queue.py",
+    "scripts/restore.py",
     "scripts/review_sheet.py",
     "scripts/strict_qc.py",
     "scripts/verify_case_zip.py",
@@ -104,7 +105,8 @@ def check_public_text(files):
     terms = re.compile(
         r"wetlab-record-audit|boundaries\.(?:py|md)|同包另一个问题|属于其他问题|同包中回答其他问题|独立实验数|"
         r"一包多交|一拆多|(?:单包|一包|一个包|每包).{0,18}(?:多项|多份|多条)|"
-        r"拆(?:分|成|出|为).{0,12}(?:多份|多条|多项|独立实验)|可新增份数",
+        r"拆(?:分|成|出|为).{0,12}(?:多份|多条|多项|独立实验)|可新增份数|"
+        r"收件方|收件团队|接收方|接收团队|内部编号|平台运营|返修|回执|质检|验收数|计交|审核底稿|评分|内部信息|内部字段|内部对照|内部审稿|pending_admin|strict_qc|submitted|待接收方",
         re.IGNORECASE)
     for name, data in files.items():
         if terms.search(data.decode("utf-8")):

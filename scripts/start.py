@@ -1,4 +1,4 @@
-"""Default: prepare a single schema 1.0 handoff. Never scores or submits."""
+"""Prepare or preview a single Schema 1.0 handoff."""
 import argparse
 import hashlib
 import json
@@ -15,11 +15,11 @@ from zipfile import BadZipFile, ZipFile, ZipInfo, ZIP_STORED
 
 if __package__:
     from .preflight import screen
-    from .record_format import PENDING_PROVIDER, pending_admin
+    from .record_format import PENDING_PROVIDER, pending_fields
     from .record_format import archive_member, draft, parse, portable, references, require, text, validate
 else:
     from preflight import screen
-    from record_format import PENDING_PROVIDER, pending_admin
+    from record_format import PENDING_PROVIDER, pending_fields
     from record_format import archive_member, draft, parse, portable, references, require, text, validate
 
 
@@ -91,7 +91,7 @@ def inventory(names):
     metas = [n for n in names if PurePosixPath(n).name == "meta.json"]
     require(len(metas) <= 1, "找到多个 meta.json，请将输入路径指向当前记录所在目录")
     prefix = metas[0][:-len("meta.json")] if metas else ""
-    require(all(p.startswith(prefix) for p in names), "单例目录外还有文件，先确认收件范围")
+    require(all(p.startswith(prefix) for p in names), "单例目录外还有文件，先确认本次交接范围")
     return {n[len(prefix):]: n for n in sorted(names)}
 
 
@@ -110,7 +110,7 @@ def mapping(record, sources, exclusions):
     result = {}
     for raw in sorted(used):
         name = PurePosixPath(raw)
-        require(name.suffix.lower() != ".zip", "单例内不能嵌套 ZIP")
+        require(name.suffix.lower() != ".zip", "单例内不能嵌套 ZIP；请在原件目录外展开该 ZIP 的成员后用副本整理")
         require(not name.name.startswith(("~$", ".")) and name.name.lower() not in ("thumbs.db", "desktop.ini"),
                 "不能交付临时文件 " + raw)
         if re.fullmatch(r"(?:files|tables|images)/[a-zA-Z0-9_-]+(?:\.[A-Za-z0-9]+)?", raw):
@@ -156,7 +156,7 @@ def build(archive, record, names, reader, selected):
     with archive.open("rb") as src:
         return {"status": "schema_ready", "record_id": record["record_id"], "file": archive.name,
                 "sha256": digest(src), "attachments": index, "steps": len(record["steps"]),
-                "notice": "仅结构与附件回读完成，尚未严格质检或提交。"}
+                "notice": "仅结构与附件回读完成，尚未完成完整性核查。"}
 
 
 def reuse(source, archive, record, names, reader, selected):
@@ -195,7 +195,7 @@ def reuse(source, archive, record, names, reader, selected):
 
 
 def complete_defaults(form, existing, source):
-    """Retain recorded identities. Only the two administrative fields may be deferred."""
+    """Retain recorded identities. Only the two metadata fields may be deferred."""
     require(isinstance(form, dict), "正文应为对象")
     for field in ("record_id", "provider"):
         previous = (existing or {}).get(field)
@@ -228,9 +228,9 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False, c
                 existing = parse(f.read())
             require(isinstance(existing, dict), "原正文应为对象")
         form = parse(meta.read_bytes()) if meta else existing
-        info = {"mode": "schema", "strict_qc": "not_run", "submitted": False}
+        info = {"mode": "schema"}
         if gaps is not None:
-            # Notes are for the recipient, never copied into the submitted ZIP.
+            # Notes stay outside the input and are not copied into the ZIP.
             if source.is_dir():
                 require(not gaps.resolve().is_relative_to(source.resolve()), "请把交接说明放在输入目录外")
             else:
@@ -251,17 +251,17 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False, c
                 for field in ("record_id", "provider"):
                     work.pop(field)
             else:
-                # Keep the existing Python API for callers that resume an internal draft.
+                # Keep the Python API for callers that resume a draft.
                 work.update(record_id="TMP-" + uuid.uuid4().hex[:16].upper(), provider=PENDING_PROVIDER)
-                info.update(record_id=work["record_id"], pending_admin=pending_admin(work))
+                info.update(record_id=work["record_id"], pending_fields=pending_fields(work))
             out.mkdir(parents=True, mode=0o700)
             (out / "meta.draft.json").write_bytes(encode(work))
         else:
             complete_defaults(form, existing, source)
             validate(form)
-            pending = pending_admin(form)
+            pending = pending_fields(form)
             if pending:
-                info["pending_admin"] = pending
+                info["pending_fields"] = pending
             code = form["record_id"]
             portable(code)
             require(re.fullmatch(r"[a-zA-Z0-9_-]+", code), "原包名称与原有规范不符，请保留原件和待补稿")
@@ -270,7 +270,7 @@ def prepare(source, out, meta=None, exclude=None, *, gaps=None, preview=False, c
             info["preflight"] = screen(form, {p: names[p] for p in sorted(selected)}, reader)
             if preview:
                 return dict(info, status="preview", record_id=code, steps=len(form["steps"]),
-                            notice="仅预览，未打包或评分。")
+                            notice="仅预览，未打包。")
             out.mkdir(parents=True, mode=0o700)
             with tempfile.TemporaryDirectory(dir=out) as temp:
                 archive = Path(temp) / (code + ".zip")

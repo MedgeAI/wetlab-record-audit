@@ -8,23 +8,38 @@ from zipfile import BadZipFile
 
 if __package__:
     from . import review_focus
-    from .record_format import parse, pending_admin, require, text, portable
+    from .record_format import parse, pending_fields, require, text, portable
     from .review_sheet import blank, reconcile, template
     from .start import digest, encode
     from .verify_case_zip import verify
 else:
     import review_focus
-    from record_format import parse, pending_admin, require, text, portable
+    from record_format import parse, pending_fields, require, text, portable
     from review_sheet import blank, reconcile, template
     from start import digest, encode
     from verify_case_zip import verify
+
+
+LEGACY_PENDING_KEY = "pending_admin"
+LEGACY_PROVIDER = "待接收方补录"
+
+
+def missing_metadata(record):
+    missing = pending_fields(record)
+    if record.get("provider") == LEGACY_PROVIDER and "provider" not in missing:
+        missing.append("provider")
+    return missing
+
+
+def ledger_pending(ledger):
+    return ledger.get("pending_fields", ledger.get(LEGACY_PENDING_KEY, []))
 
 
 def bind_handoff(ledger, raw, context, sheet=None):
     """Reuse the verifier's hashes, never open source paths or prefill review decisions."""
     meta, members = context["meta"], context["members"]
     require(ledger.get("record_id") == meta["record_id"], "交接编号不匹配")
-    require(ledger.get("pending_admin", []) == pending_admin(meta), "待补管理字段与正文不符")
+    require(ledger_pending(ledger) == missing_metadata(meta), "待补管理字段与正文不符")
     require(type(ledger.get("steps")) is int and ledger["steps"] == len(meta["steps"]), "交接步数不匹配")
     rows = ledger.get("attachments")
     require(isinstance(rows, list) and len(rows) == len(members), "交接附件数量不符")
@@ -128,9 +143,9 @@ def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, 
         else:
             import bio_profile
         bio_profile.apply(meta, sheet, result, reviewed)
-    pending = pending_admin(meta)
+    pending = missing_metadata(meta)
     if pending:
-        result["pending_admin"] = pending
+        result["pending_fields"] = pending
         result["notice"] = "内容可继续核对。由收件人补全管理信息后，再核对正式版本。"
         if result["status"] == "review_complete":
             result["status"] = "needs_admin"

@@ -40,14 +40,14 @@ class StrictTests(PackageFixture):
         self.assertIsNone(result["score"])
         self.assertEqual(before, archive.read_bytes())
 
-    def test_pending_admin_survives_without_ledger_and_does_not_change_content_score(self):
+    def test_pending_fields_survives_without_ledger_and_does_not_change_content_score(self):
         archive, sheet = self.completed_fixture(provider="")
         result = self.check(archive, sheet)
-        self.assertEqual(result["pending_admin"], ["provider"])
+        self.assertEqual(result["pending_fields"], ["provider"])
         self.assertEqual(result["status"], "needs_admin")
         self.assertEqual(result["score"], 96.0)
         row, _ = strict_qc.inspect(archive, profile="bio", intake=True)
-        self.assertEqual(row["pending_admin"], ["provider"])
+        self.assertEqual(row["pending_fields"], ["provider"])
         self.assertEqual(row["status"], "needs_review")
 
     def test_strict_is_independent_and_rebuilds_prompts(self):

@@ -3,7 +3,7 @@ import json
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from scripts import finish, record_format, start
+from scripts import finish, record_format, restore, start
 from tests.test_schema import PackageFixture, record
 
 
@@ -50,7 +50,7 @@ class FinishTests(PackageFixture):
             self.assertIn("交接索引.json", bundle.namelist())
             bundle.extractall(self.received)
         self.out.unlink()
-        finish.restore(self.received, self.restored)
+        restore.restore(self.received, self.restored)
         return contents(self.received)
 
     def test_document_only_can_be_edited_at_recipient(self):
@@ -139,7 +139,7 @@ class FinishTests(PackageFixture):
                     item.write_bytes(original + b" ")
                 target = self.home / "不完整"
                 with self.subTest(path=relative, remove=remove), self.assertRaises((ValueError, FileNotFoundError)):
-                    finish.restore(self.received, target)
+                    restore.restore(self.received, target)
                 self.assertFalse(target.exists())
             item.write_bytes(original)
 
@@ -166,7 +166,7 @@ class FinishTests(PackageFixture):
         with ZipFile(self.out) as z:
             z.extractall(self.received)
         source.unlink()
-        finish.restore(self.received, self.restored)
+        restore.restore(self.received, self.restored)
         self.assertEqual(contents(self.restored), {source.name: before})
 
     def test_missing_draft_reference_or_duplicate_id_is_rejected(self):
@@ -190,11 +190,11 @@ class FinishTests(PackageFixture):
         data["originals"][0]["path"] = "改名.txt"
         index.write_bytes(start.encode(data))
         with self.assertRaisesRegex(ValueError, "索引"):
-            finish.restore(self.received, self.home / "renamed")
+            restore.restore(self.received, self.home / "renamed")
         index.write_bytes(raw)
         (self.received / "多出来的记录.txt").write_text("unknown", encoding="utf8")
         with self.assertRaisesRegex(ValueError, "索引"):
-            finish.restore(self.received, self.home / "unknown")
+            restore.restore(self.received, self.home / "unknown")
 
     def test_change_while_packing_does_not_publish(self):
         self.ready()
@@ -225,5 +225,5 @@ class FinishTests(PackageFixture):
         self.deliver()
         before = contents(self.restored)
         with self.assertRaises((ValueError, FileExistsError)):
-            finish.restore(self.received, self.restored)
+            restore.restore(self.received, self.restored)
         self.assertEqual(contents(self.restored), before)

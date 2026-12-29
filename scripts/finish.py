@@ -11,10 +11,10 @@ from zipfile import BadZipFile, ZipFile
 
 if __package__:
     from . import start
-    from .record_format import FIELDS, PLACEHOLDERS, delivery_fields, pending_admin
+    from .record_format import FIELDS, PLACEHOLDERS, delivery_fields, pending_fields
 else:
     import start
-    from record_format import FIELDS, PLACEHOLDERS, delivery_fields, pending_admin
+    from record_format import FIELDS, PLACEHOLDERS, delivery_fields, pending_fields
 
 parse, require, text = start.parse, start.require, start.text
 INDEX = "交接索引.json"
@@ -55,7 +55,7 @@ def save(bundle, index, path, source):
 
 
 def add_ready(folder, payload, bundle, index, locations, known, skip):
-    """Verify the actual archive before reusing its bytes to restore originals."""
+    """Verify the actual archive before reusing its bytes."""
     require("handoff.json" in payload, "缺已整理记录清单 " + folder.name)
     raw = (folder / "handoff.json").read_bytes()
     ledger = parse(raw)
@@ -73,7 +73,7 @@ def add_ready(folder, payload, bundle, index, locations, known, skip):
         with read(names.pop("meta.json")) as f:
             form = parse(f.read())
         start.validate(form)
-        require(form["record_id"] == code and ledger.get("pending_admin", []) == pending_admin(form)
+        require(form["record_id"] == code and ledger.get("pending_fields", []) == pending_fields(form)
                 and ledger.get("steps") == len(form["steps"]), "清单与正文不一致")
         rows = ledger.get("attachments")
         require(isinstance(rows, list) and len(rows) == len(names) and names, "附件数与清单不符")
@@ -109,7 +109,7 @@ def add_draft(folder, payload, bundle, index, notes, known, originals):
     require(isinstance(form, dict), "草稿应为 JSON 对象")
     note_bytes = (folder / "待补.txt").read_bytes()
     template = draft_row(raw, note_bytes)
-    delivery_fields.require_public(form)
+    delivery_fields.require_clean(form)
     if not text(form.get("record_id")) or not text(form.get("provider")):
         # Supplement the serialized copy only. Leave editable drafts and existing values intact.
         start.complete_defaults(form, None, folder.parent)
@@ -165,7 +165,7 @@ def stamp(path):
 # The single-case Schema 1.0 contract is unchanged. Only the batch index gets the
 # supplementary count; a verified ZIP alone says nothing about experimental scope.
 COVERAGE_RULE = "handoff-coverage-1"
-# Accept previous review sheets. Always label the corresponding material consistently in new indexes.
+# Label corresponding materials consistently in new indexes.
 RELATED_ROLES = ("相关材料", "另项")
 
 
@@ -235,7 +235,7 @@ def concrete(value):
 
 
 def coverage(records, report, drafts):
-    """Recompute every machine-checkable condition from the frozen package, not a submitted total."""
+    """Recompute every machine-checkable condition from the frozen package, not a supplied total."""
     supplied = report is not None
     if supplied:
         require(isinstance(report, dict) and set(report) == {"rule", "records", "drafts"}
@@ -340,8 +340,110 @@ def coverage(records, report, drafts):
                 drafts=draft_results)
 
 
+def _lint_ready(folder):
+    """Advisory checks for the minimum complete-experiment floor (read-only)."""
+    payload = set(start.files(folder))
+    notes = []
+    if "handoff.json" not in payload:
+        return [{"title": folder.name, "notes": ["缺少同版 handoff.json，请重新生成单例包"]}]
+    raw = (folder / "handoff.json").read_bytes()
+    ledger = parse(raw)
+    name = ledger.get("file")
+    if not (text(name) and name.lower().endswith(".zip") and "/" not in name
+            and payload == {name, "handoff.json"}):
+        return [{"title": folder.name, "notes": ["已整理目录应只含单例 ZIP 和同版 handoff.json"]}]
+    archive = folder / name
+    with archive.open("rb") as stream:
+        if start.digest(stream) != ledger.get("sha256"):
+            return [{"title": folder.name, "notes": ["单例 ZIP 与同版 handoff.json 摘要不符"]}]
+    with start.inputs(archive) as (paths, read):
+        with read(start.inventory(paths)["meta.json"]) as src:
+            form = parse(src.read())
+    start.validate(form)
+    title = form.get("title") or folder.name
+    if not concrete(title) or not concrete(form.get("objective")) or not concrete(form.get("conclusion")):
+        notes.append("标题、实验目的或结论缺少可核内容")
+    if not concrete(form.get("design", {}).get("summary")):
+        notes.append("实验流程概述缺少可核内容")
+    fingerprints = {r["path"]: r["sha256"] for r in ledger.get("attachments", [])}
+    activities, outputs, locators = set(), set(), set()
+    for index, step in enumerate(form.get("steps", []), 1):
+        refs = step.get("attachments") or form.get("design", {}).get("attachments", [])
+        if not refs:
+            notes.append(f"第{index}步未引用原件")
+            continue
+        for ref in refs:
+            path = ref.get("path", "")
+            desc = (ref.get("description") or "").strip()
+            if (not path or path not in fingerprints or not concrete(desc) or desc == path):
+                notes.append(f"第{index}步缺少具体原件位置")
+        if not all(concrete(step.get(field)) for field in ("procedure", "result")):
+            notes.append(f"第{index}步操作或产出不明确")
+            continue
+        first = refs[0]
+        where = (fingerprints.get(first.get("path", "")), token(first.get("description", "")))
+        if where in locators:
+            notes.append(f"第{index}步与前面步骤使用了相同的原件位置，请核对是否为不同实际活动")
+        locators.add(where)
+        activities.add(token(step.get("procedure", "")))
+        outputs.add(token(step.get("result", "")))
+    if len(form.get("steps", [])) < 3:
+        notes.append("实际活动少于 3 步；请核对是否至少支撑一次完整实验")
+    elif min(len(locators), len(activities), len(outputs)) < 3:
+        notes.append("不同的实际活动、产出或原件位置不足 3 项；请核对最低完整标准")
+    return [{"title": title, "notes": list(dict.fromkeys(notes))}]
+
+
+def _lint_draft(folder):
+    notes = []
+    try:
+        form = parse((folder / "meta.draft.json").read_bytes())
+    except (OSError, ValueError, TypeError):
+        return [{"title": folder.name, "notes": ["草稿无法读取，请检查 JSON 格式"]}]
+    title = form.get("title") if isinstance(form, dict) else None
+    if not text(title):
+        notes.append("草稿缺少可核对的标题")
+    if isinstance(form, dict):
+        for _, ref in start.references(form):
+            desc = (ref.get("description") or "").strip()
+            if not concrete(desc) or desc == ref.get("path"):
+                notes.append("草稿附件缺少具体原件位置")
+                break
+    note = (folder / "待补.txt").read_text(encoding="utf-8-sig").strip()
+    if not concrete(note):
+        notes.append("待补.txt 为空，请写明缺什么、影响什么、需要补哪份已有材料")
+    return [{"title": title or folder.name, "notes": list(dict.fromkeys(notes))}]
+
+
+def lint(work):
+    """Lightweight advisory lint for the handoff work directory; changes nothing."""
+    start.regular(work)
+    require(work.is_dir(), "请选择工作目录")
+    require(all(p.name in ("已整理", "待补") for p in work.iterdir()),
+            "工作目录中有未归类的材料，请分别放入已整理或待补目录")
+    items = []
+    ready = work / "已整理"
+    if ready.exists():
+        start.regular(ready)
+        for folder in sorted(ready.iterdir()):
+            start.regular(folder)
+            if folder.is_dir():
+                items.extend(_lint_ready(folder))
+    pending = work / "待补"
+    if pending.exists():
+        start.regular(pending)
+        for folder in sorted(pending.iterdir()):
+            start.regular(folder)
+            if folder.is_dir() and {"meta.draft.json", "待补.txt"} <= set(start.files(folder)):
+                items.extend(_lint_draft(folder))
+    flagged = [item for item in items if item["notes"]]
+    return {"status": "lint_ok" if not flagged else "lint_notes",
+            "items": len(items), "flagged": len(flagged), "results": items,
+            "notice": "仅为最低完整标准的轻量提示，不改变文件，不替代原件核对和完整性核查。"}
+
+
 def pack(source, work, out, *, exclude=None, review_file=None):
-    """Source is the explicitly selected, authorized original set, not the workspace."""
+    """Source is the explicitly selected original set, not the workspace."""
     check_output(out, source, work)
     require(out.suffix.lower() == ".zip", "请使用 ZIP 输出文件")
     start.regular(work)
@@ -400,7 +502,7 @@ def pack(source, work, out, *, exclude=None, review_file=None):
             missing = [r["title"] + "\n" + r["basis"] for r in assessment["records"]
                        if r["state"] == "missing"]
             if review_file is None:
-                missing.extend(notes)  # Legacy layout when no review was requested.
+                missing.extend(notes)  # Without a review file, draft notes are supplementary.
             else:
                 other = []
                 for note, row in zip(notes, assessment["drafts"]):
@@ -453,57 +555,20 @@ def pack(source, work, out, *, exclude=None, review_file=None):
             "notice": "完整性按本批原件核对。已整理数只表示文件结构完成。"}
 
 
-def restore(folder, out):
-    """Verify an extracted transfer; recover originals without trusting stored paths."""
-    check_output(out, folder)
-    files = set(start.files(folder))
-    require(INDEX in files, "缺交接索引")
-    index = parse((folder / INDEX).read_bytes())
-    require(index.get("version") == 1 and isinstance(index.get("files"), dict), "交接索引格式异常")
-    checksum = index.pop("index_sha256", None)
-    require(checksum == hashlib.sha256(start.encode(index)).hexdigest(), "交接索引发生变化")
-    require(files == set(index["files"]) | {INDEX}, "解压文件与交接索引不一致")
-    check_paths(files)
-    for path, sha in index["files"].items():
-        with (folder / path).open("rb") as f:
-            require(start.digest(f) == sha, "交接文件摘要不符 " + path)
-    rows = index["originals"]
-    require(isinstance(rows, list) and rows, "没有原件目录")
-    check_paths(row["path"] for row in rows)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
-        stage = Path(tmp) / "originals"
-        for row in rows:
-            name, source = row["path"], row["file"]
-            require(source in index["files"], "原件位置未登记")
-            target = stage / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with target.open("xb") as dst:
-                if "member" in row:
-                    with ZipFile(folder / source) as z, z.open(row["member"]) as src:
-                        sha = start.digest(src, dst)
-                else:
-                    with (folder / source).open("rb") as src:
-                        sha = start.digest(src, dst)
-            require(sha == row["sha256"] and target.stat().st_size == row["size"], "原件还原失败 " + name)
-        require(not out.exists() and not out.is_symlink(), "不能覆盖已有还原目录")
-        stage.rename(out)
-    return {"status": "restored", "originals": len(rows), "folder": str(out)}
-
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     modes = cli.add_subparsers(dest="mode", required=True)
-    create = modes.add_parser("pack", help="打包本次授权的原件、成品与待补稿")
+    create = modes.add_parser("pack", help="打包本次选定的原件、成品与待补稿")
     create.add_argument("source", type=Path, help="仅含本次可交接资料的目录，或单个文件")
     create.add_argument("work", type=Path, help="内含已整理或待补子目录")
     create.add_argument("--exclude", type=Path, help="逐文件排除理由 JSON，留在本地")
     create.add_argument("--review", type=Path, help="本批完整性核对稿。无核对稿时不判定完整性")
     inspect = modes.add_parser("review", help="从同版记录生成完整性核对稿")
     inspect.add_argument("work", type=Path)
-    recover = modes.add_parser("restore", help="核对解压后的交接目录并还原原件")
-    recover.add_argument("folder", type=Path)
-    for op in (create, recover, inspect):
+    lint_cmd = modes.add_parser("lint", help="交付前轻量自检：只提示最低完整标准相关问题，不改文件")
+    lint_cmd.add_argument("work", type=Path)
+    for op in (create, inspect):
         op.add_argument("--out", type=Path, required=True)
     args = cli.parse_args()
     try:
@@ -512,7 +577,7 @@ def main():
         elif args.mode == "review":
             result = review(args.work, args.out)
         else:
-            result = restore(args.folder, args.out)
+            result = lint(args.work)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
         detail = str(exc)
         if "编号重复" in detail:
