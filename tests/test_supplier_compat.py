@@ -74,6 +74,36 @@ class SupplierCompatibilityTests(PackageFixture):
             self.assertTrue(body["provider"].strip())
             self.assertEqual(body["conclusion"], form["conclusion"])
 
+    def test_lint_is_lightweight_advisory_and_flags_only_floor_notes(self):
+        meta = record(3)
+        meta["title"] = "宽度记录 R"
+        for i, step in enumerate(meta["steps"], 1):
+            step["procedure"] = f"第 {i} 次读取标尺并记录宽度"
+        self.form.write_text(json.dumps(meta), encoding="utf-8")
+        self.cli("start.py", self.src, "--meta", self.form, "--out", self.ready)
+        clean = self.cli("finish.py", "lint", self.work)
+        self.assertEqual((clean["status"], clean["items"], clean["flagged"]), ("lint_ok", 1, 0))
+        folder = self.work / "待补/宽度记录"
+        folder.mkdir(parents=True)
+        draft = body_only()
+        draft["steps"] = []
+        draft["title"] = "宽度记录草稿"
+        draft["objective"] = "核对宽度。"
+        draft["conclusion"] = "首行列出 1 mm。"
+        draft["design"]["summary"] = "逐行读数。"
+        draft["design"]["attachments"] = [
+            {"path": self.raw.relative_to(self.src).as_posix(), "description": "宽度记录首行读数"}]
+        (folder / "meta.draft.json").write_text(json.dumps(draft), encoding="utf-8")
+        (folder / "待补.txt").write_text("缺样品登记表，无法核对归属。", encoding="utf-8")
+        with_draft = self.cli("finish.py", "lint", self.work)
+        self.assertEqual((with_draft["status"], with_draft["items"], with_draft["flagged"]),
+                         ("lint_ok", 2, 0))
+        (folder / "待补.txt").write_text("待核", encoding="utf-8")
+        flagged = self.cli("finish.py", "lint", self.work)
+        self.assertEqual((flagged["status"], flagged["items"], flagged["flagged"]),
+                         ("lint_notes", 2, 1))
+        self.assertTrue(any("待补.txt" in note for row in flagged["results"] for note in row["notes"]))
+
     def test_pending_accepts_located_facts_and_rejects_broken_sources(self):
         folder = self.work / "待补/宽度记录"
         folder.mkdir(parents=True)
