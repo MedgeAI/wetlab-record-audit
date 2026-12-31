@@ -3,17 +3,18 @@ import argparse
 import hashlib
 import json
 import re
+import sqlite3
 from pathlib import Path
 from zipfile import BadZipFile
 
 if __package__:
-    from . import review_focus
+    from . import review_focus, final_acceptance
     from .record_format import parse, pending_fields, require, text, portable
     from .review_sheet import blank, reconcile, template
     from .start import digest, encode
     from .verify_case_zip import verify
 else:
-    import review_focus
+    import review_focus, final_acceptance
     from record_format import parse, pending_fields, require, text, portable
     from review_sheet import blank, reconcile, template
     from start import digest, encode
@@ -83,7 +84,7 @@ def scope_hints(meta):
     return hints
 
 
-def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, intake=False):
+def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, intake=False, final_index=None):
     require(profile in (None, "bio"), "不支持的复核类型")
     context = {"intake": intake}
     before = archive.stat()
@@ -114,6 +115,14 @@ def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, 
         result["review_focus"] = focus
     if handoff is not None:
         result["handoff"] = bind_handoff(ledger, raw, context, sheet)
+    if final_index is not None:
+        report = final_acceptance.match(archive, final_index)
+        require(report["code"] == meta["record_id"], "版本编号变化")
+        with archive.open("rb") as stream:
+            require(final_acceptance.hash_stream(stream) == fingerprint, "核对期间文件已变更")
+        for key, value in final_acceptance.prompts(report).items():
+            sheet["evidence_review"][key] = blank(prompt=value)
+        result["final_check"] = report
     if intake:
         result["preflight"] = context["preflight"]
         result["scope_hints"] = scope_hints(meta)
@@ -131,6 +140,9 @@ def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, 
         if "bio_review" in reviewed:
             profile = "bio"
         issues.extend(result["issues"])
+        if final_index is not None:
+            issues.extend(final_acceptance.evidence_errors(reviewed["evidence_review"],
+                          [Path(n).name for n in context["members"]]))
     else:
         result.update(status="needs_evidence_review" if requests else "needs_review", score=None)
     if issues:
@@ -152,9 +164,9 @@ def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, 
     return result, sheet
 
 
-def run(archive, out, *, review=None, feedback=None, profile=None, handoff=None):
+def run(archive, out, *, review=None, feedback=None, profile=None, handoff=None, final_index=None):
     require(not out.exists(), "请使用新的包外目录")
-    result, sheet = inspect(archive, review=review, feedback=feedback, profile=profile, handoff=handoff)
+    result, sheet = inspect(archive, review=review, feedback=feedback, profile=profile, handoff=handoff, final_index=final_index)
     out.mkdir(parents=True, mode=0o700)
     if review is None:
         (out / "review.json").write_bytes(encode(sheet))
@@ -170,11 +182,12 @@ def main():
     parser.add_argument("--review", type=Path, help="据原件填写好的同版独立复核底稿")
     parser.add_argument("--profile", choices=["bio"], help="可选 BIO 专项，先审独立事件，再核正文覆盖")
     parser.add_argument("--handoff", type=Path, help="可选，同版包外交接清单 handoff.json")
+    parser.add_argument("--final-index", type=Path, help="UniPat 终检的历史和本批索引")
     args = parser.parse_args()
     try:
         result = run(args.archive, args.out, review=args.review, feedback=args.feedback,
-                     profile=args.profile, handoff=args.handoff)
-    except (ValueError, TypeError, OSError, BadZipFile, RuntimeError, KeyError) as exc:
+                     profile=args.profile, handoff=args.handoff, final_index=args.final_index)
+    except (ValueError, TypeError, OSError, BadZipFile, RuntimeError, KeyError, sqlite3.Error) as exc:
         print(json.dumps({"status": "check_error", "score": None, "detail": str(exc)}, ensure_ascii=False))
         return 2
     print(json.dumps({k: v for k, v in result.items() if k != "checks"}, ensure_ascii=False))

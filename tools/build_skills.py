@@ -27,6 +27,8 @@ SHARED = (
 INTERNAL = (
     "scripts/audit_controls.py",
     "scripts/boundaries.py",
+    "scripts/final_acceptance.py",
+    "references/final-acceptance.md",
     "scripts/bio_profile.py",
     "scripts/check_feedback.py",
     "scripts/check_meta_evidence.py",
