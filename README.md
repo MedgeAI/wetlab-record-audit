@@ -9,6 +9,10 @@
 | 供方 | [wetlab-record-handoff](https://github.com/MedgeAI/wetlab-record-handoff) | 一个交接包，含原格式单例 ZIP、原件索引及必要的待补稿 |
 | 收件团队 | [wetlab-record-audit](SKILL.md) | 同号及同源索引、各单待审底稿、同版复算和回执分流 |
 
+## UniPat 全量终检
+
+收件团队按[九类终检与待补充复核](references/final-acceptance.md)统一核对同批样本、历史附件、公开数据和复算结果。对照库、工作底稿和平台清单留在包外。未传 --final-index 时只核单题。
+
 ## 分发
 
 给供方转发[微信消息与提示词](https://github.com/MedgeAI/wetlab-record-handoff/blob/main/handoff.txt)或[最新版供方 ZIP](https://github.com/MedgeAI/wetlab-record-handoff/releases/latest/download/wetlab-record-handoff.zip)。两仓库均公开，实验原件、工作稿和回执不得提交到仓库。

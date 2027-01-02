@@ -106,10 +106,13 @@ def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, 
                      feedback.read_bytes() if feedback is not None else None)
     requests = [key for key, item in sheet["evidence_review"].items()
                 if key.startswith("feedback:") and item["prompt"]["check_source"]]
-    result = {"mode": "strict", "record_id": meta["record_id"], "zip_sha256": fingerprint,
+    result = {"mode": "strict", "review_scope": "unipat" if final_index is not None else "single_case",
+              "record_id": meta["record_id"], "zip_sha256": fingerprint,
               "feedback_sha256": sheet["feedback_sha256"], "submitted": False,
               "checks": checks, "fields": len(sheet["decisions"]), "source_requests": requests,
               "notice": "本地复核，原件归属、完整性和独立性须据实判定。未放行、未提交。"}
+    if final_index is None:
+        result["notice"] += " 未提供终检索引，只核本题，不含全量终检。"
     focus = review_focus.build(sheet, checks)
     if focus:
         result["review_focus"] = focus
@@ -133,6 +136,8 @@ def inspect(archive, *, review=None, feedback=None, profile=None, handoff=None, 
         issues.append("缺少引用附件")
     if checks["未引用附件"]:
         issues.append("包内有未引用附件，先核范围")
+    if final_index is not None:
+        issues.extend(report["blocks"])
     reviewed = None
     if review is not None:
         reviewed = parse(review.read_bytes())

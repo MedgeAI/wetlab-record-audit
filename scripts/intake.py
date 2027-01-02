@@ -51,7 +51,7 @@ def reading_order(item, result, sheet):
     return result.get("bio_profile", {}).get("priority", "standard_review")
 
 
-def run(archives, out, *, profile=None, feedback=None, compare_pages=False):
+def run(archives, out, *, profile=None, feedback=None, compare_pages=False, final_index=None):
     require(archives and not out.exists(), "请提供交接包和新的包外目录")
     require(feedback is None or len(archives) == 1, "有本例意见时须逐例绑定，不能在批内共用")
     out.mkdir(parents=True, mode=0o700)
@@ -69,7 +69,7 @@ def run(archives, out, *, profile=None, feedback=None, compare_pages=False):
             else:
                 ledger = None
             result, sheet = strict_qc.inspect(archive, handoff=ledger, feedback=feedback,
-                                              profile=profile, intake=True)
+                                              profile=profile, intake=True, final_index=final_index)
             home = out / slot
             home.mkdir()
             (home / "review.json").write_bytes(encode(sheet))
@@ -78,7 +78,7 @@ def run(archives, out, *, profile=None, feedback=None, compare_pages=False):
                 zlib.error) as exc:
             item.update(status="check_error", detail=str(exc))
             continue
-        for field in ("record_id", "zip_sha256", "status", "feedback_sha256", "source_requests"):
+        for field in ("review_scope", "record_id", "zip_sha256", "status", "feedback_sha256", "source_requests"):
             item[field] = result[field]
         item["handoff_sha256"] = sheet.get("handoff_sha256")
         if result.get("pending_fields"):
@@ -86,6 +86,11 @@ def run(archives, out, *, profile=None, feedback=None, compare_pages=False):
         item["hints"] = result["scope_hints"] + result["preflight"]["signals"]
         item["known_gaps"] = result.get("handoff", {}).get("known_gaps", 0)
         item["first_read"] = reading_order(item, result, sheet)
+        if final_index is not None:
+            report = result["final_check"]
+            item["final_signals"] = sorted({s["kind"] for s in report["signals"]})
+            if report["signals"] and item["first_read"] == "standard_review":
+                item["first_read"] = "evidence_review"
         code = item["record_id"]
         ids[code.removeprefix("ISOPLEX_") or code].append(slot)
         if compare_pages:
@@ -124,12 +129,13 @@ def main():
     parser.add_argument("archives", type=Path, nargs="+", help="各包单独一目录，有同级 handoff.json 时自动核对")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--profile", choices=["bio"])
+    parser.add_argument("--final-index", type=Path, help="同版终检索引")
     parser.add_argument("--compare-pages", action="store_true", help="按需比对不同 PDF 的可见页，需 PyMuPDF")
     parser.add_argument("--feedback", type=Path, help="已核实的单例意见，仅适用单个 ZIP")
     args = parser.parse_args()
     try:
         queue = run(args.archives, args.out, profile=args.profile, feedback=args.feedback,
-                    compare_pages=args.compare_pages)
+                    compare_pages=args.compare_pages, final_index=args.final_index)
     except (OSError, ValueError) as exc:
         print(json.dumps({"status": "check_error", "detail": str(exc)}, ensure_ascii=False))
         return 2
