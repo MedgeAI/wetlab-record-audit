@@ -13,9 +13,9 @@ from zipfile import BadZipFile
 import xml.etree.ElementTree as ET
 
 if __package__:
-    from . import final_documents as docs, final_tables as tab
+    from . import final_documents as docs, final_tables as tab, final_evidence as extra
 else:
-    import final_documents as docs, final_tables as tab
+    import final_documents as docs, final_tables as tab, final_evidence as extra
 
 
 READABLE = {".csv", ".tsv", ".md", ".txt", ".docx", ".xlsx", ".xlsm", ".pdf"}
@@ -93,6 +93,7 @@ def create_index(db, public=None):
         CREATE TABLE published(source,place,unit,digest,PRIMARY KEY(source,place,unit,digest));
         CREATE INDEX public_digest ON published(digest);
     """)
+    extra.create_visual(db)
     if public:
         with public.open(encoding="utf-8-sig", newline="") as src:
             rows = csv.DictReader(src)
@@ -113,6 +114,7 @@ def create_index(db, public=None):
 
 
 def add_profiles(db, kind, code, path, view):
+    extra.add_visual(db, view["visual"])
     db.executemany(
         "INSERT INTO specimens VALUES (?,?,?,?,?,?)",
         ((kind, code, path, name, loc, h) for name, loc, hashes in view["profiles"] for h in hashes),
@@ -183,7 +185,7 @@ def cross_checks(db, code, view):
                         common=n,
                     )
                 )
-    return found
+    return found + extra.comparable(db, code, view)
 
 
 @contextmanager
@@ -202,7 +204,14 @@ def read_member(z, item, ext):
 def analyze(z, infos, meta, entries, *, index_only=False):
     """Inspect final materials without executing macros, submitting data or claiming authenticity."""
     view = dict(profiles=[], published=defaultdict(set), signals=[], files=[])
+    view.update(plates=[], reader=False, longitudinal=False, reports=[],
+                visual=extra.visual_profiles(z, entries), visual_names={})
+    for name, digest in entries:
+        if extra.picture(name):
+            view["visual_names"].setdefault(digest, name)
     flags = view["signals"]
+    additional = []
+    extra_seen = set()
     seen = set()
     budget = 64 * 1024**2
     total = 0
@@ -233,6 +242,13 @@ def analyze(z, infos, meta, entries, *, index_only=False):
                 note(kind, name, label)
 
     if not index_only:
+        for k in ("title","objective","conditions","design","steps","conclusion","x_image_note","x_evidence_notes"):
+            for field, text in extra.strings(meta.get(k), k):
+                extra.prose_checks("meta.json",field, text, extra_seen, additional)
+                if extra.TOOL.search(text):
+                    view["reader"] = True
+                if re.search(r"跨日|跨天|不同日期|多日|逐日",text):
+                    view["longitudinal"] = True
         for k in ("title", "objective", "conclusion", "design", "steps"):
             prose(json.dumps(meta.get(k), ensure_ascii=False)[: docs.MAX_TEXT], "meta.json", k)
         steps = meta.get("steps")
@@ -321,6 +337,9 @@ def analyze(z, infos, meta, entries, *, index_only=False):
                             view["profiles"].append((name, loc, hashes))
                     if index_only:
                         continue
+                    extra.report_layout(name, label, rows, view)
+                    if structured and ext in (".xlsx",".xlsm",".csv",".tsv"):
+                        extra.plate(name, label, rows, view)
                     if ext == ".docx" and label == "正文":
                         text = "".join(row[0] for row in rows[:48])[:16384]
                         if (
@@ -330,7 +349,14 @@ def analyze(z, infos, meta, entries, *, index_only=False):
                         ):
                             note("teaching", name, label)
                     for i, row in enumerate(rows, 1):
-                        prose(" ".join(row)[:16384], name, label + (" 第%d行" % i if ext != ".pdf" else ""))
+                        excerpt = " ".join(row)[:16384]
+                        prose(excerpt, name, label + (" 第%d行" % i if ext != ".pdf" else ""))
+                        if not structured or re.search(r"[一-鿿]",excerpt):
+                            extra.prose_checks(name,label+" 第%d行"%i,excerpt,extra_seen,additional)
+                        if not structured and ("±" in excerpt or "+/-" in excerpt):
+                            for unit, token in tab.public_tokens(excerpt):
+                                if unit == "组":
+                                    view["published"][name, label, unit].add(token)
                         if structured:
                             for val in row:
                                 for unit, token in tab.public_tokens(val):
@@ -381,4 +407,7 @@ def analyze(z, infos, meta, entries, *, index_only=False):
             if len(media) == 1:
                 image = next(f["file"] for f in view["files"] if f["role"] == "image")
                 note("one_image", image, "图片及嵌图去重")
+    if not index_only:
+        flags.extend(additional)
+        extra.finish(view, meta)
     return view

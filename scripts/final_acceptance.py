@@ -15,8 +15,8 @@ if __package__:
 else:
     import final_signals as evidence
 
-RULE = "unipat-20261230.2"
-INDEX = "_work/终检/原件索引_v2.sqlite3"
+RULE = "unipat-20270102.1"
+INDEX = "_work/终检/原件索引_v3.sqlite3"
 OFFICE = (".docx", ".xlsx", ".pptx", ".xlsm")
 LIMIT = 128 * 1024 * 1024
 
@@ -144,6 +144,8 @@ def build(db_path, history, batch, roster=None, public=None):
             if not counts.get("历史") or not counts.get("本批"):
                 raise ValueError("历史或本批无可用单例，原索引不变")
             stats = dict(rule=RULE, counts=counts,
+                         visual_missing=evidence.extra.missing_count(conn),
+                         visual=conn.execute("SELECT count(*) FROM visual").fetchone()[0],
                          public_values=conn.execute("SELECT count(*) FROM published").fetchone()[0],
                          sample_sets=conn.execute("SELECT count(*) FROM (SELECT 1 FROM specimens GROUP BY kind,code,path,member,location)").fetchone()[0],
                          roots=[p.name for _, p in roots],
@@ -178,10 +180,13 @@ def combine(local, other):
                 raise ValueError("清单不同")
             db.execute("INSERT INTO main.specimens SELECT kind,code,'peer/'||path,member,location,digest FROM peer.specimens")
             db.execute("INSERT OR IGNORE INTO main.published SELECT * FROM peer.published")
+            db.execute("INSERT OR IGNORE INTO main.visual SELECT * FROM peer.visual")
+            a["visual"]=db.execute("SELECT count(*) FROM main.visual").fetchone()[0]
             a.update(public_values=db.execute("SELECT count(*) FROM main.published").fetchone()[0],
                      sample_sets=a["sample_sets"]+b["sample_sets"])
             db.execute("INSERT INTO main.files SELECT kind,code,'peer/'||path,member,digest FROM peer.files")
             db.execute("INSERT INTO main.skipped SELECT kind,'peer/'||path,reason FROM peer.skipped")
+            a["visual_missing"]=evidence.extra.missing_count(db)
             a.update(peer=b["roots"], skipped=a["skipped"]+b["skipped"],
                      counts=dict(db.execute("SELECT kind,count(DISTINCT code) FROM main.files GROUP BY kind")),
                      missing=db.execute("SELECT count(*) FROM main.roster r WHERE NOT EXISTS "
@@ -215,8 +220,10 @@ def match(path, db_path):
         aliases = [r[0] for r in db.execute("SELECT task FROM roster WHERE code=? ORDER BY task",
                                              (code[:-3] if code.endswith("_候选") else code+"_候选",))]
         signals = view["signals"] + evidence.cross_checks(db,code,view)
+        coverage = dict(indexed=stats.get("visual",0), current=len(view["visual"]),
+                        candidates=len(view["visual_names"]))
         blocks = [s["file"]+" 含程序或临时文件，须先清理送审副本" for s in signals if s["kind"]=="software"]
-        return dict(code=code, stats=stats, tasks=tasks, aliases=aliases, hits=hits, signals=signals,
+        return dict(code=code, stats=stats, visual_coverage=coverage, tasks=tasks, aliases=aliases, hits=hits, signals=signals,
                     inventory=view['files'], blocks=blocks)
     finally:
         db.close()
@@ -254,6 +261,9 @@ def prompts(report):
             file=name, digest=digest, count=len(ids), examples=ids[:12],
             group=hashlib.sha256(json.dumps(ids).encode()).hexdigest(),
             check="按索引展开全部关联编号，核两端位置。依据开头按实际写「共用辅助材料」「独立批次」「归入主单」之一，附关联编号。独立批次须逐项写明制备、上机、原图位置；合并只允许本题为主单时申请，并注明「本题为主单」。原图重复未排除时不得通过。")
+    vis = report.get("visual_coverage", {})
+    if vis.get("candidates") and (vis["current"] < vis["candidates"] or not vis["indexed"] or report["stats"].get("visual_missing")):
+        checks["final:3"] += " 近图指纹覆盖不全，须人工比对未覆盖图片，未命中不证明未复用。"
     for signal in report.get("signals",[]):
         key = "final:" + str(signal["category"])
         if isinstance(checks[key], str):
@@ -279,6 +289,14 @@ def evidence_errors(audit, actual_names):
         if isinstance(prompt,dict):
             for s in prompt.get("signals",[]):
                 filename = Path(s["file"]).name
+                if s["kind"] in ("near_image","stage_scope","report_layout","temperature",
+                                  "named_gap","caption_conflict","plate_drift","overflow"):
+                    if Path(s["file"].split("!/")[0]).name not in trace or s["location"].split("、")[0] not in trace:
+                        errors.append(key+" 缺命中文件及位置 "+s["file"]+" "+s["location"])
+                    if s["kind"] == "near_image" and (filename not in trace or not all(a["code"] in trace for a in s["peers"])):
+                        errors.append(key+" 未核对近图关联编号")
+                    if s["kind"] == "plate_drift" and (Path(s["other_file"]).name not in trace or s["other_location"] not in trace):
+                        errors.append(key+" 未核对跨日对照表")
                 if s["kind"]=="software":
                     errors.append(key+" 不得保留程序或临时文件 "+filename)
                 if s["kind"] in ("arithmetic","repeat_value","unread","public_values","sample_overlap","simulation"):

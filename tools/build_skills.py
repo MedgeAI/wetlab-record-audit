@@ -31,6 +31,7 @@ INTERNAL = (
     "scripts/final_documents.py",
     "scripts/final_tables.py",
     "scripts/final_signals.py",
+    "scripts/final_evidence.py",
     "references/final-acceptance.md",
     "scripts/bio_profile.py",
     "scripts/check_feedback.py",

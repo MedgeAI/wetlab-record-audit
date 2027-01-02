@@ -56,6 +56,87 @@ class ExampleReview(PackageFixture):
         self.assertEqual(self.current.read_bytes(), raw)
         return report
 
+    def test_prose_and_report_layout_are_separate_from_public_matches(self):
+        phrases = ["实验目的", "实验原理", "实验步骤", "结果分析"]
+        body = "".join("<p><t>" + line + "</t></p>" for line in phrases)
+        r = self.run_check({"试验.docx": doc(body)})
+        kinds = {s["kind"] for s in r["signals"]}
+        self.assertIn("report_layout", kinds)
+        self.assertNotIn("public_values", kinds)
+        values = ["1.22±0.15", "2.31±0.64", "3.72±0.08"]
+        write_csv(self.library, [["来源","位置","公开值"]]+[["甲", "第六页", v] for v in values])
+        r = self.run_check({"稿.docx":doc(body), "结果.txt":"与标准比较 " + "，".join(values),
+                            "单独.csv":"列,项目\n1,读数"},public=self.library)
+        self.assertNotIn("report_layout", str(r["signals"]))
+        self.assertEqual([s["common"] for s in r["signals"] if s["kind"]=="public_values"],[3])
+
+    def test_named_missing_and_negation(self):
+        text = "未发现图注与原图不符。图文无明显矛盾。未见原图缺失。原胶条件未留存。原始导出未缺失。"
+        clear = self.run_check({"甲.txt":text},conclusion="实测温度30℃，计划温度30.0℃。实测31℃，目标30℃±2℃。")
+        kinds = {s["kind"] for s in clear["signals"]}
+        self.assertFalse(kinds & {"named_gap","caption_conflict","temperature"})
+        r = self.run_check({"甲.txt":"原图未附。图注与照片标签不一致。"},
+                           steps=[{"result":"实测温度21℃，方案要求的25℃。"}])
+        idx = {s["kind"]:s for s in r["signals"]}
+        self.assertEqual(idx["named_gap"]["cue"],"原图未附")
+        self.assertIn("caption_conflict",idx)
+        self.assertEqual(idx["temperature"]["location"],"steps[0].result")
+        self.assertEqual(r["blocks"],[])
+        audit = {"final:8":dict(status="pass",basis="已查",prompt=fa.prompts(r)["final:8"])}
+        self.assertTrue(fa.evidence_errors(audit,[]))
+        audit["final:8"]["basis"]="meta.json steps[0].result 记录为两套条件"
+        self.assertFalse(fa.evidence_errors(audit,[]))
+
+    def test_scope_requires_more_than_a_shared_document(self):
+        steps=[dict(attachments=[dict(path="记录.docx")],result="有记录") for _ in range(3)]
+        files={"记录.docx":doc("<p><t>记录</t></p>")}
+        self.assertNotIn("stage_scope",str(self.run_check(files,steps=steps)["signals"]))
+        steps[0]["analysis"]="未提供阶段结果"
+        steps[1]["next_reason"]="未留存独立记录"
+        r=self.run_check(files,steps=steps)
+        self.assertEqual(next(s["unverified_steps"] for s in r["signals"] if s["kind"]=="stage_scope"),[0,1])
+        self.assertFalse(r["blocks"])
+
+    def test_plate_needs_matched_layout_and_time_context(self):
+        template=",1,2,3,4,5,6\n"+ "".join(c + ",0.50"*6+"\n" for c in "ABCD")
+        files={"甲.csv":template,"乙.csv":template.replace("0.50","3.57E+00",1)}
+        self.assertNotIn("plate_drift",str(self.run_check(files,title="酶标仪读板")["signals"]))
+        r=self.run_check(files,title="仪器跨日读板")
+        s=next(s for s in r["signals"] if s["kind"]=="plate_drift")
+        self.assertEqual((s["common"],s["count"],s["examples"][0][0]),(24,1,"A1"))
+        self.assertNotIn("overflow",str(r["signals"]))
+        files["乙.csv"]=template.replace("0.50","OVER",1)
+        r=self.run_check(files,title="仪器跨日读板")
+        self.assertIn("overflow",str(r["signals"]))
+        self.assertNotIn("plate_drift",str(r["signals"]))
+
+    def test_visual_cross_archive_preserves_exact_hits(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("optional Pillow")
+        raw=bytes((x*3+y*2)%256 for y in range(128) for x in range(128))
+        image=Image.frombytes("L",(128,128),raw)
+        a,b=io.BytesIO(),io.BytesIO()
+        image.save(a,format="PNG")
+        image.resize((256,256)).save(b,format="JPEG",quality=94)
+        prev=office(**{"word/document.xml":"<document><body/></document>","word/media/photo.png":a.getvalue()})
+        create(self.prev,"PRIOR",{"image.docx":prev,"同.txt":"精确匹配"})
+        r=self.run_check({"again.jpg":b.getvalue(),"同.txt":"精确匹配"})
+        self.assertEqual([h[0] for h in r["hits"]],["同.txt"])
+        self.assertEqual(next(s for s in r["signals"] if s["kind"]=="near_image")["peers"][0]["code"],"PRIOR")
+        self.assertEqual(r["blocks"],[])
+        audit={"final:3":dict(status="pass",basis="again.jpg 图片指纹",prompt=fa.prompts(r)["final:3"])}
+        self.assertTrue(fa.evidence_errors(audit,[]))
+        audit["final:3"]["basis"]+=" 对照 PRIOR"
+        self.assertFalse(fa.evidence_errors(audit,[]))
+
+    def test_unknown_image_coverage(self):
+        r=self.run_check({"图.png":b"not an image"})
+        self.assertEqual(r["stats"]["visual_missing"],1)
+        self.assertIn("指纹覆盖不全",str(fa.prompts(r)["final:3"]))
+        self.assertNotIn("near_image",str(r["signals"]))
+
     def test_reordered_sample_subset_never_forces_a_merge(self):
         create(
             self.prev, "OLD", {"p.csv": "样本编号,甲\n" + "".join(f"青果-{i:03},v{i}\n" for i in range(1, 9))}
